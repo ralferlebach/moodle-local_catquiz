@@ -490,13 +490,12 @@ class catscale {
             $testitems = $this->load_pool($contextid, $includesubscales, null, $selectedsubscales);
             ksort($testitems, SORT_NUMERIC);
             timeline::span('pool:cache_write', fn() => $poolcache->set($poolkey, $testitems), ['pool_items' => count($testitems)]);
-            // Issue #146: the pool of the revision before is not read again - dropped, so that a store holds the current
-            // pool and at most the one it replaces, per pool key.
-            $previous = $poolcache->get($lastkey);
-            if (is_string($previous) && $previous !== $poolkey) {
-                $poolcache->delete($previous);
-            }
-            $poolcache->set($lastkey, $poolkey);
+            // Issue #146: the store holds few pools per pool key, not one per revision ever built.
+            // Issue #179: the pool of the revision before is kept - a request that computed its key before the change
+            // may be reading it right now. Before, it was deleted here; the file store of Moodle checks that a file
+            // exists and then opens it, and a deletion in between was a warning (4.5) or a miss in that request. The
+            // pool before that one is dropped: the current pool and the one before stay, at most.
+            self::keep_two_revisions($poolcache, $lastkey, $poolkey);
         }
         $testitems = self::order_pool($testitems, $orderby);
 
@@ -545,6 +544,28 @@ class catscale {
             return (int) $a <=> (int) $b;
         });
         return $testitems;
+    }
+
+    /**
+     * Issue #179: records a new revision of a pool key and drops the pool two revisions back, never the one before.
+     *
+     * The record (`last_<base key>`) is the list [before, current]; an older record is the current key alone.
+     *
+     * @param \cache $poolcache
+     * @param string $lastkey
+     * @param string $poolkey the pool just written
+     */
+    private static function keep_two_revisions(\cache $poolcache, string $lastkey, string $poolkey): void {
+        $record = $poolcache->get($lastkey);
+        $record = is_string($record) ? [null, $record] : (is_array($record) && count($record) === 2 ? $record : [null, null]);
+        [$before, $current] = $record;
+        if ($current === $poolkey) {
+            return;
+        }
+        if (is_string($before) && $before !== $poolkey && $before !== $current) {
+            $poolcache->delete($before);
+        }
+        $poolcache->set($lastkey, [$current, $poolkey]);
     }
 
     /**

@@ -11,7 +11,7 @@ feedback_scope_test                  # #168 AK2 (decision 19.11.2026)
 historical_feedback_cleanup_test     # #159, #168
 progress_compact_json_test           # #143, #168
 cold_warm_selection_test             # #169, #170, #162, #172 golden sequences
-catscale_hierarchy_index_test        # #169
+catscale_hierarchy_index_test        # #169; CI 27.11.: the index is kept on a rebuild and follows the list (#179)
 filter_for_responses_test            # #170
 updatepersonability_population_test  # #167
 personparam_latest_batch_test        # #165
@@ -35,4 +35,7 @@ progress_events_test                 # #177 head and events, identities of the u
 progress_integrity_test              # #96, #177 a foreign row is not written over
 cancel_expired_attempts_policy_test  # #178 policy of the lab, default of the site, lock of a request, an end kept
 cancel_expired_attempts_test         # #178 effective expiry policy (0/empty/none/seconds/units/24 h/pause)
-catscale_hierarchy_index_test        # CI 27.11.: the index of the hierarchy is kept on a rebuild and follows the list
+runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it  # #179 reader and writer of the pool, step by step
+cancel_expired_attempts_policy_test::test_a_policy_changed_after_the_read_of_the_task_is_read_again  # #178 AK03
+cancel_expired_attempts_policy_test::test_a_failure_in_the_closure_leaves_the_attempt_for_the_next_run  # #178 AK04
+context_item_pool_test::test_the_count_of_unusable_items_reads_the_reference_of_the_pool  # #157 count of unusable items

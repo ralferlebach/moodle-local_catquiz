@@ -305,7 +305,8 @@ final class pool_revision_test extends advanced_testcase {
     }
 
     /**
-     * The store keeps the current pool and at most the one before, however often the pool changes (AK6: memory).
+     * The store keeps the current pool and at most the one before, however often the pool changes (AK6: memory). The
+     * one before stays for a request still reading it (#179); the ones before that are dropped.
      */
     public function test_the_store_keeps_the_current_pool_only(): void {
         $this->resetAfterTest();
@@ -320,9 +321,10 @@ final class pool_revision_test extends advanced_testcase {
             pool_revision::params_changed($this->contexts['C1'], [$this->scales['R1']]);
         }
         $this->assertCount(10, array_unique($keys), 'Ten revisions, ten keys.');
-        foreach (array_slice($keys, 0, 9) as $i => $key) {
-            $this->assertFalse($cache->get($key), "The pool of revision $i was dropped when the next was built.");
+        foreach (array_slice($keys, 0, 8) as $i => $key) {
+            $this->assertFalse($cache->get($key), "The pool of revision $i was dropped when the one after the next was built.");
         }
+        $this->assertNotFalse($cache->get($keys[8]), 'The pool before the current one is kept (#179).');
         $this->assertNotFalse($cache->get($keys[9]));
     }
 

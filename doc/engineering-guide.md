@@ -413,6 +413,22 @@ bleibt sie stumm. Der Preflight hätte den Fehler gefunden, lief aber vor der Au
 - Kein Paket ohne grünen Preflight für genau diese Commits. Ein Werkzeug, das nur empfohlen ist, wird unter Zeitdruck
   ausgelassen; deshalb ist der Guard ein Abbruch, keine Warnung.
 
+**Nachtrag Audit 28.11.2026 morgens:** Ein Stempel des letzten Laufs ist kein Nachweis. Nach zwei Neustarts des
+Containers bestand der Nachweis aus drei Teilläufen; der Stempel nannte nur den letzten, und das Paket entstand mit einer
+Ausnahme (`ZIP_GUARD_ALLOW_PARTIAL`). Seitdem:
+- **`evidence.tsv`:** Jeder Preflight-Lauf schreibt je Umgebung und Suite eine Zeile, gebunden an den Satz der Commits
+  aller sechs Checkouts (`preflight.sh --setid`), mit Modus (voll/geänderte Tests) und Zusammenfassung samt
+  Übersprungenen und Unvollständigen.
+- **`tools/evidence-matrix.py <setid>`** fügt alle Läufe eines Satzes zusammen; die jüngste Zeile einer Zelle zählt,
+  ein späterer roter Lauf wird nicht von einem früheren grünen verdeckt. Der Preflight legt sie als
+  `evidence-matrix.md` ab.
+- **`zip-guard.sh`** verlangt die vollständige, grüne Matrix des aktuellen Satzes und saubere Checkouts. Ausnahmen gibt
+  es nicht mehr.
+- **`tools/repeat-test.sh <moodle> <n> <phpunit-args>`:** Wiederholungen protokollieren je Lauf jeden Test mit
+  Ergebnis, Assertions und Grund eines Übersprungs. „10-mal grün“ ohne diese Liste ist kein Nachweis.
+- **`tools/dev-up.sh`:** nach einem Neustart des Containers alle Datenbanken starten und prüfen; Stufe 4 des Preflights
+  prüft das vor der ersten Umgebung.
+
 **Nebenbefund derselben Runde:** Ein flakiger Konkurrenztest war ein echter Wettlauf im Plugin-Code. Ein Cache-Eintrag
 wurde gelöscht, während ein anderer Request ihn las; der Datei-Cache prüft erst `file_exists()` und öffnet dann.
 Abhängige Cache-Einträge deshalb nicht löschen, sondern über einen Fingerabdruck ihrer Quelle validieren

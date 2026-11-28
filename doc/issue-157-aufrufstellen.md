@@ -1,7 +1,7 @@
-# #157 – Aufrufstellen-Audit: Itempool und Parameter nach Kontext (Stand 27.11.2026, 1.3.2/1.2.2)
+# #157 – Aufrufstellen-Audit: Itempool und Parameter nach Kontext (Stand 28.11.2026, 1.3.2/1.2.2)
 
-Nur lesend erstellt, aus dem Code beider Linien. Seit dem Fix von #157 unverändert; diese Auslieferung ändert keine der
-Stellen.
+Nur lesend erstellt, aus dem Code beider Linien. Seit dem Fix von #157 unverändert bis auf den Zähler unbrauchbarer
+Items (28.11.2026, §2).
 
 **Vertrag:**
 - Ein Item gehört dem Kontext, nach dem gefragt wird (`lci.contextid`).
@@ -22,7 +22,7 @@ Stellen.
 
 | Stelle | Filter | Zweck, Einordnung |
 |---|---|---|
-| `catquiz::get_unusable_item_counts_per_scale()` | optional `lci.contextid`; Parameter über `activeparamid` | Zähler unbrauchbarer Items, Verwaltung |
+| `catquiz::get_unusable_item_counts_per_scale()` | optional `lci.contextid`; Parameter über denselben Join wie der Pool (`activeparamid`, gleiche Item-ID, gleicher Kontext, gleiche Frage oder keine), seit 28.11.2026 | Zähler unbrauchbarer Items, Verwaltung. Vorher nur über `activeparamid`: ein Parameter eines anderen Items, Kontexts oder einer anderen Frage zählte mit. Test `context_item_pool_test::test_the_count_of_unusable_items_reads_the_reference_of_the_pool` (3 Fälle rot gegen den alten Stand, 4 Zahntests). |
 | `catquiz::get_sql_for_item_params()`, `get_sql_for_max_status_for_item()` | `componentid` und `contextid` | Detailansicht eines Items in einem Kontext |
 | `catscale::duplicate_testitemparams_for_scale_with_new_contextid()` | `lci.contextid = lcip.contextid = alter Kontext` | Verwaltungsaktion „Kontext kopieren“, schreibt in den neuen Kontext |
 | `statistics_diagnosis` (Pool, Zeile ~311) | Item- und Parameterkontext | Diagnose der Statistik |

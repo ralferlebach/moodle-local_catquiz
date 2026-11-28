@@ -34,6 +34,7 @@ use context_module;
 use context_system;
 use local_catquiz\feedback\feedbackclass;
 use local_catquiz\local\attempt\attempt_finalizer;
+use local_catquiz\local\attempt\expiry_policy;
 use local_catquiz\local\attempt_cache;
 use local_catquiz\local\model\model_strategy;
 use local_catquiz\local\monitoring\timeline;
@@ -795,10 +796,18 @@ class catquiz_handler {
             'courseid' => $quizdata->course,
         ];
 
-         // Pass on the values as stdClas.
-        $test = new testenvironment($cattest);
-        // Save the values in the DB.
-        $test->save_or_update();
+        // Issue #178 AK02: the expiry policy of the lab is no field of the form; the save keeps it. Under the lock of the
+        // settings, so that a policy the lab sets meanwhile is not lost either.
+        $lock = expiry_policy::lock_settings((int) $quizdata->id);
+        try {
+            $cattest->json = json_encode(expiry_policy::carry_over($clone, (int) $quizdata->id));
+            // Pass on the values as stdClas.
+            $test = new testenvironment($cattest);
+            // Save the values in the DB.
+            $test->save_or_update();
+        } finally {
+            $lock->release();
+        }
 
         cache_helper::purge_by_event('changesintestenvironments');
 

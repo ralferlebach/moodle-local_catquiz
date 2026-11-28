@@ -147,6 +147,8 @@ final class cancel_expired_attempts_policy_test extends advanced_testcase {
             $log
         );
         $this->assertStringContainsString('unlimited 1', $log);
+        // Issue #178 AK05: the attempts without a limit are not logged one by one, but per activity with their policy.
+        $this->assertStringContainsString('  activity ' . $lab->id . ': unlimited 1; limit none s (test-policy-none)', $log);
 
         // The lab removes its policy: the default applies again.
         expiry_policy::set_for_activity((int) $lab->id, null);
@@ -265,5 +267,150 @@ final class cancel_expired_attempts_policy_test extends advanced_testcase {
         $this->assertFalse($complete->invoke($task, $read, 'closed by the time limit'));
         $this->assertSame(['complete', status::to_int(status::STOP_TARGET_PRECISION)], $this->state($attempt));
         $this->assertStringNotContainsString('user', $log, 'The log names no user.');
+    }
+
+    /**
+     * #178 AK03 (audit 28.11.2026): the policy is read again under the lock. The lab sets "none" or a longer limit after
+     * the task read the policy and before it closes the attempt: the attempt stays open. RED before: it was closed by the
+     * limit of the start of the run.
+     */
+    public function test_a_policy_changed_after_the_read_of_the_task_is_read_again(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->activity(['catquiz_expirypolicy' => 3600]);
+        $attempt = $this->open_attempt(2 * HOURSECS);
+        $read = $DB->get_record('adaptivequiz_attempt', ['id' => $attempt]);
+        foreach ([[expiry_policy::NONE, 'unlimited'], [3 * 3600, 'kept']] as [$value, $expected]) {
+            $task = new cancel_expired_attempts();
+            (new \ReflectionProperty($task, 'currenttime'))->setValue($task, time());
+            // The task reads the policy of the activity: one hour, the attempt is expired.
+            $this->assertTrue($task->exceeds_maxtime($read));
+            expiry_policy::set_for_activity((int) $this->quiz->id, $value);
+            ob_start();
+            $decision = $task->decide($read, 'closed by the time limit');
+            $log = (string) ob_get_clean();
+            $this->assertSame($expected, $decision);
+            $this->assertSame(['inprogress', 2], $this->state($attempt));
+            $this->assertMatchesRegularExpression(
+                '/attempt ' . $attempt . ' .*: ' . $expected . ' - the (policy|limit) changed/',
+                $log
+            );
+            expiry_policy::set_for_activity((int) $this->quiz->id, 3600);
+        }
+    }
+
+    /**
+     * #178 AK04: a failure in the closure - after the completion and the status, before the commit - leaves the attempt
+     * open with its status, and the next run closes it. The log names the class and the code of the error, not its
+     * message. RED before: the attempt was complete without the status of the time limit, and the message was logged.
+     */
+    public function test_a_failure_in_the_closure_leaves_the_attempt_for_the_next_run(): void {
+        $this->resetAfterTest();
+        $this->preventResetByRollback();
+        $this->activity(['catquiz_expirypolicy' => 3600]);
+        $attempt = $this->open_attempt(2 * HOURSECS);
+        cancel_expired_attempts::$beforecommit = function () {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', 'SELECT email FROM mdl_user WHERE id = 7');
+        };
+        try {
+            $log = $this->run_task();
+        } finally {
+            cancel_expired_attempts::$beforecommit = null;
+        }
+        $this->assertSame(['inprogress', 2], $this->state($attempt), 'Nothing of the closure is left.');
+        $this->assertMatchesRegularExpression(
+            '/attempt ' . $attempt . ' .*: error - (core\\\\exception\\\\)?moodle_exception generalexceptionmessage; the next run/',
+            $log
+        );
+        $this->assertStringNotContainsString('SELECT', $log);
+        $this->assertStringNotContainsString('email', $log);
+
+        $this->run_task();
+        $this->assertSame(['complete', status::to_int(status::CLOSED_BY_TIMELIMIT)], $this->state($attempt));
+    }
+
+    /**
+     * #178 AK02: settings that are no JSON object are not replaced by an empty object - nothing is written, the call
+     * throws. RED before: the broken row was overwritten with {"catquiz_expirypolicy": "none"}, every other setting gone.
+     */
+    public function test_settings_that_cannot_be_read_are_not_overwritten(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->activity(['catquiz_selectteststrategy' => 2]);
+        $broken = $this->settings_row(['x' => 1], 'mod_adaptivequiz');
+        $DB->set_field('local_catquiz_tests', 'json', '{"catquiz_selectteststrategy": 2,', ['id' => $broken]);
+        $before = $DB->get_records_menu('local_catquiz_tests', ['componentid' => $this->quiz->id], 'id', 'id, json');
+        try {
+            expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE);
+            $this->fail('Broken settings are not overwritten.');
+        } catch (\coding_exception $e) {
+            $this->assertStringContainsString('no JSON object', $e->getMessage());
+        }
+        $this->assertSame(
+            $before,
+            $DB->get_records_menu('local_catquiz_tests', ['componentid' => $this->quiz->id], 'id', 'id, json'),
+            'No row was written, not even the readable one.'
+        );
+    }
+
+    /**
+     * #178 AK02: an activity without settings has no test to set a policy for - setting one throws, removing one is 0.
+     * RED before: both returned 0, and the lab could not tell a policy set from none.
+     */
+    public function test_an_activity_without_settings_is_said(): void {
+        $this->resetAfterTest();
+        $this->activity(null);
+        $this->assertSame(0, expiry_policy::set_for_activity((int) $this->quiz->id, null));
+        $this->expectException(\coding_exception::class);
+        $this->expectExceptionMessage('has no settings of a test');
+        expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE);
+    }
+
+    /**
+     * #178 AK02: the policy of the lab is no field of the form; saving the activity keeps it. RED before: the save wrote
+     * the settings of the form, the policy was gone, and the long run of the lab fell back to the default of the site.
+     */
+    public function test_saving_the_activity_keeps_the_policy_of_the_lab(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->activity(null);
+        $form = (object) [
+            'id' => $this->quiz->id, 'instance' => $this->quiz->id, 'course' => $this->quiz->course, 'section' => 1,
+            'catquiz_catscales' => 1, 'numberoffeedbackoptions' => 2,
+        ];
+        catquiz_handler::add_or_update_instance_callback(clone $form);
+        $this->assertSame(1, expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE));
+
+        catquiz_handler::add_or_update_instance_callback(clone $form);
+        $this->assertSame(expiry_policy::SOURCE_TEST_NONE, expiry_policy::for_activity((int) $this->quiz->id)->source);
+
+        // A form that brings a policy of its own (a copy of the settings) wins.
+        catquiz_handler::add_or_update_instance_callback((object) ((array) $form + [expiry_policy::SETTING => 600]));
+        $this->assertSame(600, expiry_policy::for_activity((int) $this->quiz->id)->seconds);
+    }
+
+    /**
+     * #178 AK02: the lab and the save of the activity write the settings under one lock; a writer that cannot get it in
+     * time writes nothing and says so.
+     */
+    public function test_a_writer_waits_for_the_lock_of_the_settings(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        $CFG->lock_factory = '\core\lock\file_lock_factory';
+        $this->activity(['catquiz_expirypolicy' => 600]);
+        $held = expiry_policy::lock_settings((int) $this->quiz->id);
+        $timeout = expiry_policy::$locktimeout;
+        expiry_policy::$locktimeout = 0;
+        try {
+            expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE);
+            $this->fail('The lock is held by another writer.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+        } finally {
+            expiry_policy::$locktimeout = $timeout;
+            $held->release();
+        }
+        $this->assertSame(600, expiry_policy::for_activity((int) $this->quiz->id)->seconds);
+        $this->assertSame(1, expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE));
     }
 }

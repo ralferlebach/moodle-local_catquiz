@@ -148,6 +148,21 @@ class check_features_test(unittest.TestCase):
         self.assertEqual(['catquiz_only_elsewhere: feature file missing'], problems)
 
 
+class check_required_test(unittest.TestCase):
+    CASES = [{'short': 'a_test', 'name': 'test_x', 'status': 'passed', 'assertions': 3}]
+
+    def test_green_when_the_required_test_ran(self):
+        rows, problems = ci_evidence.check_required(self.CASES, ['a_test'])
+        self.assertEqual(problems, [])
+        self.assertEqual([r['run'] for r in rows], [1])
+
+    def test_red_when_a_test_is_listed_twice(self):
+        # Audit 28.11.2026: catscale_hierarchy_index_test stood twice in the list; the evidence showed it twice.
+        rows, problems = ci_evidence.check_required(self.CASES, ['a_test', 'a_test'])
+        self.assertEqual(problems, ['a_test: listed twice in the list of required tests'])
+        self.assertEqual(len(rows), 1)
+
+
 class main_test(unittest.TestCase):
     def run_evidence(self, executed_lines=None, with_file=True, with_option=True):
         work = tempfile.mkdtemp()

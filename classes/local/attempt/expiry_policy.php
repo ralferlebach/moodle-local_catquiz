@@ -60,6 +60,9 @@ final class expiry_policy {
     /** @var string Source: default of the site, 0 = none. */
     public const SOURCE_SITE_NONE = 'site-default-none';
 
+    /** @var int Seconds a writer of the settings waits for the lock of another one (lock_settings()). */
+    public static int $locktimeout = 10;
+
     /** @var int|null Seconds after the start at which an attempt is expired; null: never. */
     public readonly ?int $seconds;
 
@@ -167,40 +170,109 @@ final class expiry_policy {
     }
 
     /**
-     * Sets or removes the policy of a test (the lab; no form field). Writes all settings rows of the activity.
+     * The lock under which the settings of the test of an activity are read and written by more than one writer: the
+     * lab (set_for_activity()) and the save of the activity (catquiz_handler, carry_over()).
+     *
+     * @param int $adaptivequizid
+     * @return \core\lock\lock
+     * @throws \moodle_exception locktimeout, when another writer holds it longer than $locktimeout seconds
+     */
+    public static function lock_settings(int $adaptivequizid): \core\lock\lock {
+        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')
+            ->get_lock('testsettings_' . $adaptivequizid, self::$locktimeout);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+        return $lock;
+    }
+
+    /**
+     * Sets or removes the policy of a test (the lab; no form field). Writes all settings rows of the activity, or none.
+     *
+     * #178 AK02 (audit 28.11.2026):
+     * - Settings that are not a JSON object are not replaced by an empty object (that removed every other setting of
+     *   the test): nothing is written, the call throws.
+     * - An activity without a settings row has no test to set a policy for: setting one throws; removing one is 0.
+     * - Read and write happen under the lock of the settings (lock_settings()) and in one transaction: all rows or
+     *   none; a save of the activity in the meantime keeps the policy (carry_over()).
      *
      * @param int $adaptivequizid
      * @param string|int|null $value self::NONE, seconds > 0, or null to remove it (the default rules apply again)
      * @return int the number of settings rows written
+     * @throws \coding_exception for a value that is no policy, settings that cannot be read, or no settings row
      */
     public static function set_for_activity(int $adaptivequizid, $value): int {
         global $DB;
         if ($value !== null && $value !== self::NONE && !(is_int($value) && $value > 0)) {
             throw new \coding_exception('An expiry policy is \'' . self::NONE . '\', seconds > 0 or null.');
         }
-        $rows = $DB->get_records_select(
-            'local_catquiz_tests',
-            "componentid = :id AND component IN ('mod_adaptivequiz', 'adaptivequiz')",
-            ['id' => $adaptivequizid],
-            'id ASC',
-            'id, json'
-        );
-        foreach ($rows as $row) {
-            $settings = json_decode((string) $row->json);
-            $settings = $settings instanceof stdClass ? $settings : new stdClass();
-            if ($value === null) {
-                unset($settings->{self::SETTING});
-            } else {
-                $settings->{self::SETTING} = $value;
+        $lock = self::lock_settings($adaptivequizid);
+        try {
+            $rows = $DB->get_records_select(
+                'local_catquiz_tests',
+                "componentid = :id AND component IN ('mod_adaptivequiz', 'adaptivequiz')",
+                ['id' => $adaptivequizid],
+                'id ASC',
+                'id, json'
+            );
+            if (!$rows) {
+                if ($value === null) {
+                    return 0;
+                }
+                throw new \coding_exception('Activity ' . $adaptivequizid . ' has no settings of a test: no expiry policy set.');
             }
-            $DB->update_record('local_catquiz_tests', (object) [
-                'id' => $row->id,
-                'json' => json_encode($settings),
-                'timemodified' => time(),
-            ]);
+            $decoded = [];
+            foreach ($rows as $row) {
+                $settings = json_decode((string) $row->json);
+                if (!$settings instanceof stdClass) {
+                    throw new \coding_exception('The settings of the test ' . (int) $row->id . ' are no JSON object: '
+                        . 'no expiry policy written.');
+                }
+                $decoded[$row->id] = $settings;
+            }
+            $transaction = $DB->start_delegated_transaction();
+            try {
+                foreach ($decoded as $id => $settings) {
+                    if ($value === null) {
+                        unset($settings->{self::SETTING});
+                    } else {
+                        $settings->{self::SETTING} = $value;
+                    }
+                    $DB->update_record('local_catquiz_tests', (object) [
+                        'id' => $id,
+                        'json' => json_encode($settings),
+                        'timemodified' => time(),
+                    ]);
+                }
+                $transaction->allow_commit();
+            } catch (\Throwable $e) {
+                $transaction->rollback($e);
+            }
+        } finally {
+            $lock->release();
         }
         \cache_helper::purge_by_event('changesintestenvironments');
-        return count($rows);
+        return count($decoded);
+    }
+
+    /**
+     * The policy of the lab is no field of the form: a save of the activity keeps the one its settings hold
+     * (#178 AK02). RED before: the save wrote the settings of the form and the policy was gone; the long run of the
+     * lab was closed by the default of the site again. Call with lock_settings() held.
+     *
+     * @param stdClass $settings the settings the save writes
+     * @param int $adaptivequizid
+     * @return stdClass the settings with the policy of the stored ones, if they had one and the new ones have none
+     */
+    public static function carry_over(stdClass $settings, int $adaptivequizid): stdClass {
+        if (property_exists($settings, self::SETTING)) {
+            return $settings;
+        }
+        $stored = self::settings_of($adaptivequizid);
+        if ($stored !== null && property_exists($stored, self::SETTING)) {
+            $settings->{self::SETTING} = $stored->{self::SETTING};
+        }
+        return $settings;
     }
 
     /**

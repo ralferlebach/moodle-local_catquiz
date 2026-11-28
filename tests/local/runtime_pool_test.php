@@ -294,6 +294,46 @@ final class runtime_pool_test extends advanced_testcase {
     }
 
     /**
+     * #179 (audit 28.11.2026): a request that computed the key of the pool before a change may still be reading that
+     * pool when another request builds the next one. The interleaving of the two, step by step on the store of the
+     * test (the file store of Moodle in the CI): the reader finds the file of its pool (the first step of
+     * cachestore_file::get()), the writer builds the pool of the new revision, the reader opens the file (the second
+     * step). RED before: the writer had deleted it in between - on Moodle 4.5 the warning of fopen() that failed the
+     * CI (run 46070366143), on 5.x a miss. The pool two revisions back is dropped: the store stays bounded.
+     */
+    public function test_a_reader_of_the_pool_before_a_change_still_reads_it(): void {
+        $poolcache = cache::make('local_catquiz', 'runtimepool');
+        $store = (new \ReflectionMethod($poolcache, 'get_store'))->invoke($poolcache);
+        $this->assertInstanceOf(\cachestore_file::class, $store, 'The test steps through the file store.');
+        $file = function (string $key) use ($poolcache, $store): string {
+            $parsed = (new \ReflectionMethod($poolcache, 'parse_key'))->invoke($poolcache, $key);
+            return (new \ReflectionMethod($store, 'file_path_for_key'))->invoke($store, $parsed);
+        };
+
+        $this->pool();
+        $before = $this->key();
+        // The reader: step 1 of get() - the file of its pool exists.
+        $this->assertFileExists($file($before));
+        // The writer: the pool changes, and the next request builds the pool of the new revision.
+        pool_revision::scale_changed($this->scaleid);
+        $this->assertNotSame($before, $this->key());
+        $this->pool();
+        $after = $this->key();
+        // The reader: step 2 of get() - it opens the file it found.
+        $this->assertFileExists($file($before), 'The pool the reader found is still there when it opens it.');
+        $this->assertNotFalse($poolcache->get($before));
+        $this->assertNotFalse($poolcache->get($after));
+
+        // One more change: the pool two revisions back is dropped, the one before the current stays.
+        pool_revision::scale_changed($this->scaleid);
+        $this->pool();
+        $this->assertFileDoesNotExist($file($before));
+        $this->assertFalse($poolcache->get($before));
+        $this->assertNotFalse($poolcache->get($after));
+        $this->assertNotFalse($poolcache->get($this->key()));
+    }
+
+    /**
      * The question bank changes the pool too (issue #146): a CAT item hidden there is gone from the next pool at
      * once - not after the lifetime of the cache - and so is a new version's effect; a question of the site that
      * is no CAT item leaves the cached pool alone.
