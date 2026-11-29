@@ -1,4 +1,4 @@
-# #178 – Effektive Ablaufpolicy offener Versuche (Stand 27.11.2026)
+# #178 – Effektive Ablaufpolicy offener Versuche (Stand 28.11.2026)
 
 Gilt für beide Linien. Code:
 - `classes/local/attempt/expiry_policy.php`;
@@ -44,6 +44,18 @@ expiry_policy::set_for_activity($adaptivequizid, null);                // wieder
 expiry_policy::for_activity($adaptivequizid)->describe();              // ['seconds' => ?int, 'source' => …, 'note' => …]
 ```
 
+**Schreiben der Policy (AK02, seit 28.11.2026):**
+- `set_for_activity()` schreibt alle Einstellungszeilen der Aktivität oder keine (eine Transaktion).
+- Einstellungen, die kein JSON-Objekt sind, werden nicht durch ein leeres Objekt ersetzt: Die Methode wirft
+  `coding_exception` und schreibt nichts. Vorher gingen dabei alle übrigen Einstellungen des Tests verloren.
+- Eine Aktivität ohne Einstellungszeile: Setzen wirft `coding_exception` („has no settings of a test“); Entfernen gibt 0
+  zurück. Vorher gab beides 0 zurück.
+- Das Lab und das Speichern der Aktivität schreiben unter einer Sperre (`expiry_policy::lock_settings()`, Ressource
+  `testsettings_<Aktivität>`, Wartezeit `expiry_policy::$locktimeout` = 10 s; sonst `moodle_exception locktimeout`).
+- Die Policy ist kein Formularfeld. Speichern der Aktivität übernimmt sie aus den gespeicherten Einstellungen
+  (`carry_over()`). Vorher löschte jedes Speichern im Formular die Policy des Labs, und der Langlauf fiel auf den
+  Standard der Site zurück.
+
 - Reguläre Tests ändern sich nicht. Ohne gesetzte Policy gelten die Regeln 2 und 3 wie bisher, bis auf die beiden
   Korrekturen oben (Standard nicht gesetzt, unbekannte Einheit).
 - Run 103 (CLARA, 16./17.11.2026): Das Lab schaltete das Zeitlimit aus (`test_provisioner.php`). Damit galt der
@@ -59,10 +71,14 @@ expiry_policy::for_activity($adaptivequizid)->describe();              // ['seco
   - Ressource `adaptivequiz_itemadministration_<Aktivität>_<Nutzer>`;
   - dieselbe Sperre, die die Frage-Requests und `cat_session::complete_attempt()` halten.
 - Hält ein Request sie (letzte Antwort, Resume), bleibt der Versuch für den nächsten Lauf (`locked`).
-- Unter der Sperre wird der Versuch neu gelesen:
+- Unter der Sperre werden der Versuch und seine Policy neu gelesen (AK03, seit 28.11.2026):
   - Ist er inzwischen abgeschlossen oder gelöscht (Reset, Löschung), wird nichts geschrieben (`ended`).
+  - Hat das Lab inzwischen `none` oder eine längere Grenze gesetzt, bleibt er offen (`unlimited` bzw. `kept`, mit
+    „the policy/limit changed meanwhile“ im Log). Vorher galt die Policy vom Beginn des Laufs.
   - Sonst schließt ihn `adaptivequiz_complete_attempt_by_id()` mit Stoppcode `timelimit`, über denselben Abschluss wie
     jedes andere Ende: Finalisierung, Note, Abschluss, Ereignis.
+- Abschluss und Engine-Status laufen in einer Transaktion (AK04, seit 28.11.2026). Ein Fehler darin lässt den Versuch
+  offen und unverändert; der nächste Lauf schließt ihn. Die Caches werden erst nach dem Commit geleert.
 
 **Status und Gültigkeit:**
 - Den Engine-Status „durch Zeitlimit geschlossen“ bekommt nur ein Versuch, den dieser Lauf geschlossen hat.
@@ -73,11 +89,18 @@ expiry_policy::for_activity($adaptivequizid)->describe();              // ['seco
 - Ob ein CLASSIC-Lauf mit Zeitablauf als „erfolgreich“ zählt, entscheidet der Leser aus Stoppcode und Status, nicht
   aus `attemptstate = complete` (Lab #179).
 
-**Log** (je Entscheidung außer „bleibt“, ohne Nutzer und Antworten):
+**Log** (AK05, ohne Nutzer und Antworten):
+- je Versuch für `closed`, `locked`, `ended`, `error` und für eine unter der Sperre geänderte Policy;
+- `kept` und `unlimited` je Aktivität in einer Zeile mit Grenze und Quelle, höchstens 50 Aktivitäten, der Rest als
+  Summe;
+- bei `error` Klasse und Code des Fehlers, nicht seine Meldung (sie kann SQL oder Daten einer Person enthalten).
 
 ```
   attempt 123 (activity 45): closed - time over; limit 86400 s (site-default, no time limit of the test), run time 90012 s, last change 33 s ago
-Processed 52 open attempts in 1 seconds and marked 1 as completed (closed 1, kept 1, unlimited 50)
+  attempt 124 (activity 46): error - dml_write_exception dmlwriteexception; the next run tries again; limit 3600 s (test-policy-seconds), run time 7300 s, last change 12 s ago
+  activity 45: kept 1; limit 86400 s (site-default, no time limit of the test)
+  activity 47: unlimited 50; limit none s (test-policy-none)
+Processed 53 open attempts in 1 seconds and marked 1 as completed (closed 1, error 1, kept 1, unlimited 50)
 ```
 
 ## 4. Tests (Pflichtliste der CI) und was offen ist
@@ -86,14 +109,18 @@ Processed 52 open attempts in 1 seconds and marked 1 as completed (closed 1, kep
 |---|---|
 | `cancel_expired_attempts_test::test_the_effective_expiry_policy` (20 Fälle) | 0, leer, aus, `none`, Sekunden, ungültig, Einheiten, 24-h-Grenze, Puffer, Langlauf, Standard gesetzt/0/nicht gesetzt |
 | `…::test_the_run_time_counts_from_the_start` | Pause zählt, Antwort verlängert nicht |
-| `cancel_expired_attempts_policy_test` | Policy des Labs (Run-103-Fall); beide Schreibweisen; Standard nicht gesetzt; Sperre eines Requests; inzwischen abgeschlossen; inzwischen gelöscht; Log ohne Nutzer |
+| `cancel_expired_attempts_policy_test` | Policy des Labs (Run-103-Fall); beide Schreibweisen; Standard nicht gesetzt; Sperre eines Requests; inzwischen abgeschlossen; inzwischen gelöscht; Log ohne Nutzer. Seit 28.11.: Policy unter der Sperre neu gelesen (`none`, längere Grenze); Fehler im Abschluss lässt den Versuch offen, Log ohne Meldung; kaputte Einstellungen nicht überschrieben; Aktivität ohne Einstellungen gemeldet; Speichern der Aktivität behält die Policy; Sperre der Einstellungen; Log je Aktivität |
 | `cancel_expired_attempts_run_test`, `…_path_test` | Abschluss über die Aktivität, Stoppcode, Finalisierung |
 
-Zahntests: 7 Schranken, je einzeln zurückgenommen, alle rot, beide Linien.
+Zahntests: 7 Schranken (27.11.) und 8 weitere (28.11.), je einzeln zurückgenommen, alle rot, beide Linien.
 
 **Offen (DoD02):**
 - Integration mit echter Engine-Antwort im selben Augenblick, also mit einem zweiten Prozess. Der Test simuliert den
   Request über die gehaltene Sperre.
+- Der Fehler im Abschluss ist über einen Haken vor dem Commit eingespeist (`cancel_expired_attempts::$beforecommit`),
+  nicht in Host, Finalisierung oder Notenbuch selbst.
+- Ein Lab-E2E im Stil von Run 103 (liegt beim Lab).
+- CLASSIC ohne vollständigen Lauf als „nicht regulär erfolgreich“: ist Sache des Lesers (Lab #179), siehe oben.
 - Der Ergebnis- und Stoppvertrag mit Adapter, Host und Lab (Adapter #13, Host #27, Lab #179).
 
 ---
@@ -116,5 +143,9 @@ The cleanup task closes an open CAT attempt when its effective expiry policy say
 - An expired attempt is closed under the item administration lock of mod_adaptivequiz. If a request holds the lock,
   the attempt waits for the next run.
 - The attempt is re-read under the lock. Only an attempt this run closed gets the time-limit status.
-- Every decision except "kept" is logged with the attempt id, activity id, limit and its source. Users and answers are
-  never logged.
+- The policy is read again under the lock; a policy changed meanwhile ("none", a longer limit) keeps the attempt open.
+- Completion and engine status run in one transaction; a failure leaves the attempt open for the next run.
+- The lab writes the policy under a lock, all rows or none; broken settings are not overwritten; an activity without
+  settings is reported. Saving the activity form keeps the policy of the lab.
+- Closed, locked, ended and error decisions are logged per attempt; kept and unlimited per activity (at most 50
+  lines). Errors are logged by class and code, not by message. Users and answers are never logged.

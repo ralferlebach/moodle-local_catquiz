@@ -111,7 +111,13 @@ def read_list(path):
 
 def check_required(cases, required):
     rows, problems = [], []
+    # Audit 28.11.2026: a test listed twice is one test; a second line would read as a second run in the evidence.
+    seen = set()
     for item in required:
+        if item in seen:
+            problems.append(f'{item}: listed twice in the list of required tests')
+            continue
+        seen.add(item)
         cls, _, method = item.partition('::')
         hit = [c for c in cases if c['short'] == cls and (not method or c['name'] == method
                                                            or c['name'].startswith(method + ' '))]

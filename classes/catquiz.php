@@ -2193,10 +2193,15 @@ class catquiz {
             $params['contextid'] = $contextid;
         }
 
+        // Issue #157 (audit 28.11.2026): the same reference as the pool (return_sql_for_catscalequestions()) - the
+        // active parameter of this item, in its context, of its question or of none. A reference that does not resolve
+        // is an error of integrity (item_param_integrity), not an unusable parameter of this scale. Before, the join by
+        // activeparamid alone counted the parameter of another item, context or question for this one.
         $sql = "SELECT lci.catscaleid, COUNT(*) AS unusablecount
                   FROM {local_catquiz_items} lci
                   JOIN {local_catquiz_itemparams} lcip
-                    ON lcip.id = lci.activeparamid
+                    ON lcip.id = lci.activeparamid AND lcip.itemid = lci.id AND lcip.contextid = lci.contextid
+                       AND (lcip.componentid = lci.componentid OR COALESCE(lcip.componentid, 0) = 0)
                  WHERE lcip.usable = 0 $contextfilter
               GROUP BY lci.catscaleid";
 

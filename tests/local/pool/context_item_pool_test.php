@@ -46,6 +46,7 @@ require_once($CFG->dirroot . '/local/catquiz/lib.php');
  */
 #[\PHPUnit\Framework\Attributes\CoversMethod(\local_catquiz\catquiz::class, 'return_sql_for_catscalequestions')]
 #[\PHPUnit\Framework\Attributes\CoversMethod(\local_catquiz\catquiz::class, 'get_itemparams')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\local_catquiz\catquiz::class, 'get_unusable_item_counts_per_scale')]
 #[\PHPUnit\Framework\Attributes\CoversMethod(catscale::class, 'get_testitems')]
 #[\PHPUnit\Framework\Attributes\CoversMethod(catscale::class, 'one_row_per_question')]
 #[\PHPUnit\Framework\Attributes\CoversClass(item_param_integrity::class)]
@@ -396,6 +397,32 @@ final class context_item_pool_test extends advanced_testcase {
             'in another context' => [item_param_integrity::OTHER_CONTEXT],
             'of another question' => [item_param_integrity::OTHER_QUESTION],
         ];
+    }
+
+    /**
+     * #157 (audit 28.11.2026): the count of unusable items in the management of the scales reads the same reference as
+     * the pool. An item whose active parameter belongs to another item, context or question is an error of integrity,
+     * not an unusable item of its scale; an unusable parameter that resolves counts. RED before: the join by
+     * activeparamid alone counted the parameter of the other item, context or question.
+     *
+     * @param string $broken
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('broken_references')]
+    public function test_the_count_of_unusable_items_reads_the_reference_of_the_pool(string $broken): void {
+        global $DB;
+        [, $unusable] = $this->item($this->question(), 'S1', 'B', ['difficulty' => 0.4]);
+        $DB->set_field('local_catquiz_itemparams', 'usable', 0, ['id' => $unusable]);
+        [, $brokenparam] = $this->item($this->question(), 'S1', 'B', ['difficulty' => 0.9, 'broken' => $broken]);
+        $DB->set_field('local_catquiz_itemparams', 'usable', 0, ['id' => $brokenparam]);
+        $this->item($this->question(), 'S1', 'B', ['difficulty' => 0.1]);
+
+        $counts = fn(?string $context) => \local_catquiz\catquiz::get_unusable_item_counts_per_scale(
+            $context === null ? null : $this->contexts[$context]
+        );
+        $this->assertSame([$this->subs['S1'] => 1], $counts('B'));
+        $this->assertSame([$this->subs['S1'] => 1], $counts(null));
+        $this->assertSame([], $counts('A'));
+        $this->assertSame(1, item_param_integrity::check($this->contexts['B'])['bykind'][$broken], 'Reported there instead.');
     }
 
     /**

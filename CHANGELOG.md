@@ -1,5 +1,33 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026112803, 28.11.2026)
+
+Nacharbeit zum Re-Audit vom 28.11.2026 morgens.
+
+- **#178 AK02–05, Ablaufpolicy offener Versuche** (`doc/issue-178-ablaufpolicy.md`):
+  - Unter der Sperre liest der Task die Policy neu. Hat das Lab inzwischen `none` oder eine längere Grenze gesetzt,
+    bleibt der Versuch offen. Vorher galt die Policy vom Beginn des Laufs.
+  - Abschluss und Engine-Status laufen in einer Transaktion. Ein Fehler darin lässt den Versuch offen; der nächste Lauf
+    schließt ihn.
+  - `expiry_policy::set_for_activity()` überschreibt keine unlesbaren Einstellungen mehr, meldet eine Aktivität ohne
+    Einstellungen und schreibt unter einer Sperre alle Zeilen oder keine.
+  - Speichern der Aktivität im Formular behält die Policy des Labs. Vorher war sie danach weg.
+  - Log: `kept`/`unlimited` je Aktivität mit Quelle der Grenze; Fehler mit Klasse und Code statt Meldung.
+  - 6 neue Tests, rot gegen den Push-Stand; 8 Zahntests je Linie rot.
+- **#179, Cache und gleichzeitige Leser** (`doc/issue-179-cache-wettlauf.md`, neu):
+  - Der Pool der vorigen Revision bleibt; gelöscht wird erst der zwei Revisionen zurück. Vorher konnte ein Request,
+    der den alten Pool gerade öffnete, ihn verlieren (4.5: Warnung von `fopen()`).
+  - Test `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it` spielt Leser und Schreiber
+    Schritt für Schritt auf dem Datei-Cache nach, rot gegen den Push-Stand; 2 Zahntests je Linie.
+- **#157:** Der Zähler unbrauchbarer Items der Skalenverwaltung nutzt denselben Join wie der Pool. Vorher zählte ein
+  Parameter eines anderen Items, Kontexts oder einer anderen Frage mit. Test mit 4 Fällen, 4 Zahntests.
+- **CI:**
+  - Partner-Versionen auf Host 2026112801 (1.3) bzw. 2026112800 (1.2).
+  - `catscale_hierarchy_index_test` stand doppelt in der Pflichtliste; jetzt einmal. `ci_evidence.py` meldet einen
+    doppelten Eintrag als Fehler, mit Selbsttest.
+- Kein Schemawechsel. Das Format des Eintrags `last_<pool>` im Cache `runtimepool` ist jetzt eine Liste; der alte Wert
+  wird gelesen.
+
 ## 1.3.2 (2026112801, 28.11.2026)
 
 CI-Fix und #177-Nachtrag aus dem Re-Audit vom 28.11.2026.

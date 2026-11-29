@@ -45,8 +45,9 @@ require_once("$CFG->dirroot/mod/adaptivequiz/locallib.php");
  *
  * The policy: expiry_policy (doc/issue-178-ablaufpolicy.md). An attempt is closed under the lock of its item
  * administration (the lock of mod_adaptivequiz the question requests hold): an attempt in a request right now - a last
- * answer, a resume - is left for the next run. Under the lock the attempt is read again; only an attempt still in
- * progress and still expired is closed, with the stop code "timelimit". The engine status is set only for an attempt
+ * answer, a resume - is left for the next run. Under the lock the attempt and its policy are read again; only an
+ * attempt still in progress and still expired by the policy of now is closed, with the stop code "timelimit", in one
+ * transaction with its status - a failure leaves it open for the next run. The engine status is set only for an attempt
  * closed by this run: one completed by its own request in the meantime keeps its end.
  * Each decision is logged with the attempt, the activity, the limit and its source - no data of a person or an answer.
  *
@@ -67,6 +68,16 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
      * @var int
      */
     public static int $locktimeout = 0;
+
+    /**
+     * Test seam (#178 AK04): called inside the transaction of a closure, after the completion and the status, before
+     * the commit. A failure there - or anywhere in the closure - leaves the attempt as it was, for the next run.
+     * @var \Closure|null
+     */
+    public static ?\Closure $beforecommit = null;
+
+    /** @var int Activities whose kept and unlimited attempts the log lists one by one; the rest in a sum. */
+    public const LOGGED_ACTIVITIES = 50;
 
     /**
      * Holds adaptivequiz records as stdClass entires.
@@ -122,10 +133,15 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
         $statusmessage = get_string('attemptclosedbytimelimit', 'local_catquiz');
         require_once($CFG->dirroot . '/mod/adaptivequiz/locallib.php');
         $decisions = [];
+        $quiet = [];
         foreach ($records as $record) {
             $decision = $this->decide($record, $statusmessage);
             $decisions[$decision] = ($decisions[$decision] ?? 0) + 1;
+            if ($decision === 'kept' || $decision === 'unlimited') {
+                $quiet[(int) $record->instance][$decision] = ($quiet[(int) $record->instance][$decision] ?? 0) + 1;
+            }
         }
+        $this->log_quiet($quiet);
         ksort($decisions);
         $summary = implode(', ', array_map(fn($k, $v) => "$k $v", array_keys($decisions), $decisions));
         mtrace(sprintf(
@@ -163,7 +179,9 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
         } catch (\Throwable $e) {
             // One attempt that cannot be closed - a broken record, a missing course module - does not stop the
             // others (mod_adaptivequiz #5).
-            $this->log($record, $policy, 'error', $e->getMessage());
+            // The class and the code of the error, not its message: that can hold SQL or data of a person (#178 AK05).
+            $code = $e instanceof \moodle_exception ? ' ' . $e->errorcode : '';
+            $this->log($record, $policy, 'error', get_class($e) . $code . '; the next run tries again');
             return 'error';
         } finally {
             $lock->release();
@@ -185,12 +203,76 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
             $this->log($record, $policy, 'ended', 'completed or removed by another request meanwhile');
             return 'ended';
         }
-        if (!$this->complete($current, $statusmessage)) {
+        // Issue #178 AK03 (audit 28.11.2026): the policy read again under the lock, not the one of the start of the run - the
+        // lab may have set "none" or a longer limit meanwhile. RED before: the attempt was closed by the old limit.
+        $policy = expiry_policy::for_activity((int) $current->instance);
+        if ($policy->seconds === null) {
+            $this->log($current, $policy, 'unlimited', 'the policy changed meanwhile');
+            return 'unlimited';
+        }
+        if (!$policy->expired((int) $current->timecreated, time())) {
+            $this->log($current, $policy, 'kept', 'the limit changed meanwhile');
+            return 'kept';
+        }
+        // Issue #178 AK04: the completion, the status and what they write, all or nothing. A failure leaves the attempt open
+        // for the next run - no attempt complete without its status, no grade without its end.
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $completed = $this->complete($current, $statusmessage);
+            if (self::$beforecommit !== null) {
+                (self::$beforecommit)($current);
+            }
+            $transaction->allow_commit();
+        } catch (\Throwable $e) {
+            $transaction->rollback($e);
+        }
+        // After the commit: a request that fills the caches again reads the closed attempt.
+        cache_helper::purge_by_event('changesinquizattempts');
+        if (!$completed) {
             $this->log($current, $policy, 'ended', 'completed by another request meanwhile');
             return 'ended';
         }
         $this->log($current, $policy, 'closed', 'time over');
         return 'closed';
+    }
+
+    /**
+     * One line per activity for the attempts kept and the ones without a limit: they are not logged one by one, but
+     * the log says which policy kept them (#178 AK05). At most LOGGED_ACTIVITIES lines; the rest in one sum.
+     *
+     * @param array $quiet activity id => decision => count
+     */
+    private function log_quiet(array $quiet): void {
+        ksort($quiet);
+        $shown = 0;
+        $rest = [];
+        foreach ($quiet as $activity => $counts) {
+            if ($shown >= self::LOGGED_ACTIVITIES) {
+                foreach ($counts as $decision => $count) {
+                    $rest[$decision] = ($rest[$decision] ?? 0) + $count;
+                }
+                continue;
+            }
+            $policy = $this->policy_of($activity);
+            ksort($counts);
+            mtrace(sprintf(
+                '  activity %d: %s; limit %s s (%s%s)',
+                $activity,
+                implode(', ', array_map(fn($k, $v) => "$k $v", array_keys($counts), $counts)),
+                $policy->seconds === null ? 'none' : (string) $policy->seconds,
+                $policy->source,
+                $policy->note !== '' ? ', ' . $policy->note : ''
+            ));
+            $shown++;
+        }
+        if ($rest) {
+            ksort($rest);
+            mtrace(sprintf(
+                '  %d more activities: %s',
+                count($quiet) - $shown,
+                implode(', ', array_map(fn($k, $v) => "$k $v", array_keys($rest), $rest))
+            ));
+        }
     }
 
     /**
@@ -251,7 +333,6 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
             // Only the attempt this run closed: an attempt completed by its own request keeps its status (#178 AK03).
             catquiz::set_final_attempt_status($record->id, status::CLOSED_BY_TIMELIMIT);
         }
-        cache_helper::purge_by_event('changesinquizattempts');
         return $completed;
     }
 
