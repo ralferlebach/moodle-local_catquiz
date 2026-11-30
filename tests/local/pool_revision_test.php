@@ -445,4 +445,34 @@ final class pool_revision_test extends advanced_testcase {
         $this->assertLessThan(80, $perquestion, 'A question handed out: a pair of numbers. ' . json_encode($sizes));
         $this->assertLessThan($poolbytes / 10, $sizes[150], 'Far below the pool.');
     }
+
+    /**
+     * #157, #179, #180 (audit 30.11.2026): the invalidation for a deployment (cli/invalidate_runtime_pools.php) gives new
+     * revisions to exactly the pools named - a context, a root scale in a context, a root scale everywhere, all - and
+     * purges nothing else: the state of an open attempt in the session and its progress stay.
+     */
+    public function test_a_deployment_invalidates_the_pools_named_and_nothing_else(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->build();
+        $session = \local_catquiz\local\attempt_cache::cache();
+        $progress = cache::make('local_catquiz', 'progresscurrent');
+        $session->set('deployment_probe', 'attempt state');
+        $progress->set('deployment_probe', 'progress');
+        $cases = [
+            [$this->contexts['C1'], 0, false, ['C1/R1', 'C1/R2']],
+            [$this->contexts['C2'], $this->scales['S1'], false, ['C2/R1']],
+            [0, $this->scales['R2'], false, ['C1/R2', 'C2/R2']],
+            [0, 0, true, ['C1/R1', 'C1/R2', 'C2/R1', 'C2/R2']],
+        ];
+        foreach ($cases as [$contextid, $scaleid, $all, $expected]) {
+            $this->assertSame($expected, $this->touched(
+                fn() => pool_revision::invalidate_for_deployment($contextid, $scaleid, $all)
+            ), json_encode([$contextid, $scaleid, $all]));
+            $this->assertSame('attempt state', $session->get('deployment_probe'), 'The session is not purged.');
+            $this->assertSame('progress', $progress->get('deployment_probe'), 'The progress is not purged.');
+        }
+        $this->expectException(\coding_exception::class);
+        pool_revision::invalidate_for_deployment(0, 0, false);
+    }
 }

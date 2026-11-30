@@ -188,4 +188,125 @@ final class history_completion_test extends \advanced_testcase {
         $this->assertFalse($rows[1]['pilot']);
         $this->assertSame(0, $DB->count_records('local_catquiz_items', ['componentid' => $newversion]), 'Nothing written.');
     }
+
+    /**
+     * The kinds of references #157 names.
+     *
+     * @return array
+     */
+    public static function references(): array {
+        return [
+            'old pilot before new parameters' => ['oldpilot', 0.7, false],
+            'parameters of another context' => ['context', null, true],
+            'parameters of another item' => ['item', null, true],
+            'parameters of another question' => ['question', null, true],
+            'reference that does not exist' => ['missing', null, true],
+            'a real pilot' => ['pilot', null, true],
+            'other version, parameters of another context' => ['version', null, true],
+            'other version, its own parameters' => ['versionok', 0.4, false],
+        ];
+    }
+
+    /**
+     * Issue #157 (audit 30.11.2026): the completion of the history reads the parameters of an answer by the contract of
+     * the pool - the active parameters of this very item, in its context, for its question -, directly and through
+     * another version of the question. A reference that does not resolve shows no parameters, never foreign ones; of two
+     * items of the question in the context, the one with resolving parameters wins over an older pilot. A row stored
+     * with the attempt keeps its numbers.
+     * RED before ("old pilot", "another context/item/question", "other version, another context"): the older pilot won,
+     * or the parameters of another item, context or question were shown as the item's.
+     *
+     * @param string $case
+     * @param float|null $difficulty expected
+     * @param bool $pilot expected
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('references')]
+    public function test_the_parameters_of_an_answer_follow_the_reference_of_the_pool(
+        string $case,
+        ?float $difficulty,
+        bool $pilot
+    ): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/catquiz/lib.php');
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [$stored] = $this->questions(1);
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_question');
+        $category = $DB->get_field_sql(
+            'SELECT qbe.questioncategoryid FROM {question_versions} qv
+               JOIN {question_bank_entries} qbe ON qbe.id = qv.questionbankentryid WHERE qv.questionid = ?',
+            [$stored]
+        );
+        $question = (int) $generator->create_question('truefalse', null, ['category' => $category, 'name' => 'Answered'])->id;
+        $other = (int) $generator->create_question('truefalse', null, ['category' => $category, 'name' => 'Other'])->id;
+        $othercontext = (int) $DB->insert_record('local_catquiz_catcontext', (object) ['name' => 'Other context']);
+        $item = function (int $questionid, int $contextid) use ($DB): int {
+            return (int) $DB->insert_record('local_catquiz_items', (object) [
+                'componentid' => $questionid, 'componentname' => 'question', 'catscaleid' => $this->scaleid,
+                'contextid' => $contextid, 'status' => LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY,
+            ]);
+        };
+        $param = function (int $itemid, int $questionid, int $contextid, float $value) use ($DB): int {
+            return (int) $DB->insert_record('local_catquiz_itemparams', (object) [
+                'itemid' => $itemid, 'componentid' => $questionid, 'componentname' => 'question', 'contextid' => $contextid,
+                'model' => 'rasch', 'difficulty' => $value, 'status' => LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY, 'usable' => 1,
+            ]);
+        };
+        $answered = $question;
+        switch ($case) {
+            case 'oldpilot':
+                // The older item: a pilot, the lower id. The newer one has its parameters.
+                $item($question, $this->contextid);
+                $new = $item($question, $this->contextid);
+                $paramid = $param($new, $question, $this->contextid, 0.7);
+                $DB->set_field('local_catquiz_items', 'activeparamid', $paramid, ['id' => $new]);
+                break;
+            case 'context':
+                $id = $item($question, $this->contextid);
+                $DB->set_field('local_catquiz_items', 'activeparamid', $param($id, $question, $othercontext, 0.9), ['id' => $id]);
+                break;
+            case 'item':
+                // Another item of the same question in the context (a sibling scale), a pilot there; the reference of
+                // this item points to a parameter row of that one.
+                $id = $item($question, $this->contextid);
+                $foreign = $item($question, $this->contextid);
+                $paramid = $param($foreign, $question, $this->contextid, 0.9);
+                $DB->set_field('local_catquiz_items', 'activeparamid', $paramid, ['id' => $id]);
+                break;
+            case 'question':
+                $id = $item($question, $this->contextid);
+                $DB->set_field('local_catquiz_items', 'activeparamid', $param($id, $other, $this->contextid, 0.9), ['id' => $id]);
+                break;
+            case 'missing':
+                $id = $item($question, $this->contextid);
+                $DB->set_field('local_catquiz_items', 'activeparamid', 99999999, ['id' => $id]);
+                break;
+            case 'pilot':
+                $item($question, $this->contextid);
+                break;
+            case 'version':
+            case 'versionok':
+                // The item is of the first version; the slot used the second.
+                $id = $item($question, $this->contextid);
+                $value = $case === 'version' ? 0.9 : 0.4;
+                $context = $case === 'version' ? $othercontext : $this->contextid;
+                $DB->set_field('local_catquiz_items', 'activeparamid', $param($id, $question, $context, $value), ['id' => $id]);
+                $data = \question_bank::load_question_data($question);
+                $answered = (int) $generator->update_question($data, null, ['name' => 'Answered v2'])->id;
+                break;
+        }
+        $catattemptid = $this->attempt([$stored, $answered]);
+        $kept = ['difficulty' => 1.23] + self::row($stored);
+
+        [$rows] = history_completion::complete([$kept], [], $catattemptid);
+        $this->assertCount(2, $rows);
+        $this->assertSame(1.23, $rows[0]['difficulty'], 'The stored row keeps its numbers.');
+        $this->assertSame(history_completion::SOURCE_QUESTIONUSAGE, $rows[1]['source']);
+        if ($difficulty === null) {
+            $this->assertNull($rows[1]['difficulty'], "$case: no parameters, never foreign ones.");
+        } else {
+            $this->assertEqualsWithDelta($difficulty, $rows[1]['difficulty'], 1e-9, "$case: the parameters of the item.");
+        }
+        $this->assertSame($pilot, $rows[1]['pilot'], $case);
+    }
 }

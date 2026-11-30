@@ -593,6 +593,7 @@ $string['likelihood'] = 'Wahrscheinlichkeit';
 $string['local_catquiz_toggle_testitemstatus_message'] = 'Status des Elements wurde aktualisiert';
 $string['localcalculations'] = "Berechnungen für lokale Daten";
 $string['localcalculationshelp'] = "Hier können lokale Frage-Parameter anhand lokaler Antworten neu berechnet werden";
+$string['locktimeout'] = 'Zeitüberschreitung beim Warten auf eine Sperre. Bitte versuchen Sie es erneut.';
 $string['logsafter'] = 'Einträge vor';
 $string['logsbefore'] = 'Einträge nach';
 $string['lowerlimit'] = 'Unteres Limit';

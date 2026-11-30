@@ -1,7 +1,8 @@
-# #157 – Aufrufstellen-Audit: Itempool und Parameter nach Kontext (Stand 28.11.2026, 1.3.2/1.2.2)
+# #157 – Aufrufstellen-Audit: Itempool und Parameter nach Kontext (Stand 30.11.2026, 1.3.2/1.2.2)
 
 Nur lesend erstellt, aus dem Code beider Linien. Seit dem Fix von #157 unverändert bis auf den Zähler unbrauchbarer
-Items (28.11.2026, §2).
+Items (28.11.2026, §2) und den Rückfall des Verlaufs auf die Fragennutzung (`history_completion::items()`, 30.11.2026,
+§2).
 
 **Vertrag:**
 - Ein Item gehört dem Kontext, nach dem gefragt wird (`lci.contextid`).
@@ -27,7 +28,7 @@ Items (28.11.2026, §2).
 | `catscale::duplicate_testitemparams_for_scale_with_new_contextid()` | `lci.contextid = lcip.contextid = alter Kontext` | Verwaltungsaktion „Kontext kopieren“, schreibt in den neuen Kontext |
 | `statistics_diagnosis` (Pool, Zeile ~311) | Item- und Parameterkontext | Diagnose der Statistik |
 | `statistics_diagnosis` (Zeile ~454, „oldrows“) | absichtlich alle Kontexte | zeigt Items früherer Kontexte zur Erklärung; nur lesend, nicht im Pool |
-| `history_completion::items()` | `i.contextid`; Parameter über `activeparamid` **ohne** Zeitbezug | QUBA-Rückfall des Verlaufs. **Bekannte Grenze (#159, Entscheidung 12):** heutige statt damals aktiver Parameter. |
+| `history_completion::items()` | `i.contextid`; seit 30.11.2026 Parameter über denselben Join wie der Pool (`activeparamid`, gleiche Item-ID, gleicher Kontext, gleiche Frage oder keine), direkt und beim Rückfall auf eine andere Version der Frage; von zwei Items einer Frage im Kontext gewinnt das mit auflösendem Parameter, dann die kleinere ID (wie `one_row_per_question()`) | QUBA-Rückfall des Verlaufs. Vorher nur über `activeparamid` und das erste Item nach ID: ein älterer Pilot verdrängte das neuere Item mit Parametern, ein kaputter Verweis zeigte fremde Parameter. Test `history_completion_test::test_the_parameters_of_an_answer_follow_the_reference_of_the_pool` (8 Fälle, 5 rot gegen den Push-Stand, 4 Zahntests). **Bekannte Grenze (#159, Entscheidung 12):** heutige statt damals aktiver Parameter. |
 | `item_param_integrity` (CLI `check_item_integrity.php`) | Item-Kontext; Parameter absichtlich ungefiltert | findet nicht auflösende Verweise (fehlend, anderes Item, anderer Kontext, andere Frage) |
 | `attempt_pool_audit` (CLI `audit_context_pool_attempts.php`) | `activeparamid` und Item-ID | nur lesende Prüfung abgeschlossener Versuche, aggregiert |
 | `category_fraction_check`, `operator_checks` (BP-04) | je nach Prüfung | nur lesend |

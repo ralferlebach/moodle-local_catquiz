@@ -134,11 +134,12 @@ $definitions = [
     // Issue #146: the revisions of the runtime pools (local_catquiz\local\pool_revision) - a few short tokens per
     // context and root scale. The plugin's own changes set new tokens for what they touch; the events still clear
     // them all, for whoever triggers only those.
+    // Issue #180: no static acceleration. The loader of a pool compares the revision before and after the load, and a
+    // request that waited for the loader computes the key again: both must see a change made by another process
+    // meanwhile. The static acceleration kept the token of the start of the request for its whole run.
     'runtimepoolrevision' => [
         'mode' => cache_store::MODE_APPLICATION,
         'simplekeys' => true,
-        'staticacceleration' => true,
-        'staticaccelerationsize' => 64,
         'invalidationevents' => [
             'changesincatscales',
             'changesintestitems',

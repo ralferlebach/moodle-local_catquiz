@@ -35,6 +35,65 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 trait local_catquiz_concurrent_processes {
+    /** @var string Directory of the barriers of the test (barriers()). */
+    private string $barrierdir = '';
+
+    /**
+     * The directory of the barriers of this test, made before the first fork so that every process sees it.
+     *
+     * Barriers order two processes where a test needs a certain interleaving (issues #178, #179, #180): a process
+     * signals a name, another one waits for it. Never a sleep for an order.
+     *
+     * @return string
+     */
+    protected function barriers(): string {
+        if ($this->barrierdir === '') {
+            $this->barrierdir = make_request_directory();
+        }
+        return $this->barrierdir;
+    }
+
+    /**
+     * Signals a barrier.
+     *
+     * @param string $name
+     */
+    protected function signal(string $name): void {
+        file_put_contents($this->barriers() . '/' . $name, '1');
+    }
+
+    /**
+     * Waits for a barrier - at most a bound against a hanging test, not a timing of the test.
+     *
+     * @param string $name
+     * @param int $seconds
+     * @return bool whether it was signalled
+     */
+    protected function wait_for(string $name, int $seconds = 20): bool {
+        $deadline = microtime(true) + $seconds;
+        while (!is_file($this->barriers() . '/' . $name)) {
+            if (microtime(true) > $deadline) {
+                return false;
+            }
+            usleep(2000);
+        }
+        return true;
+    }
+
+    /**
+     * True for the first caller only, across all processes (an exclusive create of a file).
+     *
+     * @param string $name
+     * @return bool
+     */
+    protected function first(string $name): bool {
+        $handle = @fopen($this->barriers() . '/' . $name, 'x');
+        if ($handle === false) {
+            return false;
+        }
+        fclose($handle);
+        return true;
+    }
     /**
      * Skips the test where processes cannot be forked.
      */
@@ -57,6 +116,7 @@ trait local_catquiz_concurrent_processes {
      */
     protected function at_the_same_time(int $processes, callable $work): array {
         global $CFG;
+        $this->barriers();
         $dir = make_request_directory();
         $start = microtime(true) + 0.4;
         $children = [];

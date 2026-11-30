@@ -21,6 +21,11 @@ use local_catquiz\local\attempt\expiry_policy;
 use local_catquiz\local\status;
 use local_catquiz\task\cancel_expired_attempts;
 
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/local/catquiz/tests/fixtures/concurrent_processes.php');
+
 /**
  * The expiry policy in the database and the task that applies it (#178): the policy of the lab, both spellings of the
  * component, the default of the site not set, the lock of a request, an attempt completed meanwhile, the log.
@@ -32,6 +37,8 @@ use local_catquiz\task\cancel_expired_attempts;
 #[\PHPUnit\Framework\Attributes\CoversClass(\local_catquiz\task\cancel_expired_attempts::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(\local_catquiz\local\attempt\expiry_policy::class)]
 final class cancel_expired_attempts_policy_test extends advanced_testcase {
+    use \local_catquiz_concurrent_processes;
+
     /** @var \stdClass */
     private \stdClass $quiz;
 
@@ -147,7 +154,10 @@ final class cancel_expired_attempts_policy_test extends advanced_testcase {
         );
         $this->assertStringContainsString('unlimited 1', $log);
         // Issue #178 AK05: the attempts without a limit are not logged one by one, but per activity with their policy.
-        $this->assertStringContainsString('  activity ' . $lab->id . ': unlimited 1; limit none s (test-policy-none)', $log);
+        $this->assertStringContainsString(
+            '  activity ' . $lab->id . ': unlimited 1 [' . $long . ']; limit none s (test-policy-none)',
+            $log
+        );
 
         // The lab removes its policy: the default applies again.
         expiry_policy::set_for_activity((int) $lab->id, null);
@@ -411,5 +421,136 @@ final class cancel_expired_attempts_policy_test extends advanced_testcase {
         }
         $this->assertSame(600, expiry_policy::for_activity((int) $this->quiz->id)->seconds);
         $this->assertSame(1, expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE));
+    }
+
+    /**
+     * #178 AK05 (audit 30.11.2026): the line of an activity names the attempts its policy kept - their ids, at most
+     * LOGGED_ATTEMPTS, the rest as a number - and only those the policy of the start of the run decided. An attempt kept
+     * under the lock by a policy changed meanwhile has its own line with that policy. RED before: it was counted in the
+     * line of the activity under the policy of the start ("unlimited 1; limit 3600 s"), which contradicted its own line;
+     * and no line named an attempt.
+     */
+    public function test_the_lines_of_the_kept_attempts_name_them_and_the_policy_that_decided(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->activity(['catquiz_expirypolicy' => expiry_policy::NONE]);
+        $lab = $this->quiz;
+        $kept = [];
+        for ($i = 0; $i < cancel_expired_attempts::LOGGED_ATTEMPTS + 3; $i++) {
+            $kept[] = $this->open_attempt(30 * HOURSECS);
+        }
+        $this->activity(['catquiz_expirypolicy' => 3600]);
+        $first = $this->open_attempt(2 * HOURSECS);
+        $second = $this->open_attempt(2 * HOURSECS);
+        $changed = $this->quiz;
+        // While the first attempt is closed, the lab sets "none": the second one is decided under the lock by that.
+        cancel_expired_attempts::$beforecommit = function () use ($DB, $changed) {
+            cancel_expired_attempts::$beforecommit = null;
+            $DB->set_field_select(
+                'local_catquiz_tests',
+                'json',
+                json_encode(['catquiz_expirypolicy' => expiry_policy::NONE]),
+                'componentid = ?',
+                [$changed->id]
+            );
+        };
+        try {
+            $log = $this->run_task();
+        } finally {
+            cancel_expired_attempts::$beforecommit = null;
+        }
+        sort($kept);
+        $this->assertStringContainsString(
+            '  activity ' . $lab->id . ': unlimited 23 [' . implode(' ', array_slice($kept, 0, 20)) . ' +3]; limit none s '
+                . '(test-policy-none)',
+            $log
+        );
+        $this->assertSame('complete', $this->state($first)[0]);
+        $this->assertSame('inprogress', $this->state($second)[0]);
+        $this->assertMatchesRegularExpression(
+            '/attempt ' . $second . ' \\(activity ' . $changed->id . '\\): unlimited - the policy changed meanwhile; '
+                . 'limit none s \\(test-policy-none/',
+            $log
+        );
+        $this->assertStringNotContainsString('  activity ' . $changed->id . ':', $log, 'No line under the policy of the start.');
+    }
+
+    /**
+     * #178 AK04 (audit 30.11.2026), two processes: the task has read the policy and is closing the attempt; a writer of
+     * the policy (the lab) comes now. It cannot take the lock of the settings until the task committed, and writes its
+     * policy after. The order is set by barriers. RED before: the writer took the lock at once and changed the policy
+     * between the read of the task and its commit - the attempt was closed by a policy no longer in force.
+     */
+    public function test_a_writer_cannot_change_the_policy_between_the_read_and_the_commit(): void {
+        $this->resetAfterTest();
+        $this->require_concurrent_processes();
+        $this->preventResetByRollback();
+        $this->activity(['catquiz_expirypolicy' => 3600]);
+        $attempt = $this->open_attempt(2 * HOURSECS);
+        $answers = $this->at_the_same_time(2, function (int $i) {
+            if ($i === 0) {
+                cancel_expired_attempts::$beforecommit = function () {
+                    $this->signal('in-commit');
+                    $this->wait_for('writer-tried');
+                };
+                return $this->run_task();
+            }
+            if (!$this->wait_for('in-commit')) {
+                return 'the task never came to its commit';
+            }
+            try {
+                expiry_policy::lock_settings((int) $this->quiz->id, 0)->release();
+                $first = 'got the lock';
+            } catch (\moodle_exception $e) {
+                $first = $e->errorcode;
+            }
+            $this->signal('writer-tried');
+            expiry_policy::$locktimeout = 20;
+            return [$first, expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE)];
+        });
+        $this->assertArrayNotHasKey('error', $answers[0], $answers[0]['error'] ?? '');
+        $this->assertArrayNotHasKey('error', $answers[1], $answers[1]['error'] ?? '');
+        $this->assertSame(['locktimeout', 1], $answers[1]['ok'], 'The writer waits for the commit of the task.');
+        $this->assertMatchesRegularExpression('/attempt ' . $attempt . ' .*: closed - time over; limit 3600 s/', $answers[0]['ok']);
+        $this->assertSame(['complete', status::to_int(status::CLOSED_BY_TIMELIMIT)], $this->state($attempt));
+        $this->assertSame(expiry_policy::SOURCE_TEST_NONE, expiry_policy::for_activity((int) $this->quiz->id)->source);
+    }
+
+    /**
+     * #178 AK04 (audit 30.11.2026), two processes: a writer of the policy holds the lock of the settings when the task
+     * comes to the attempt. The task does not decide by the policy being replaced: it leaves the attempt for the next
+     * run, and says why. The next run reads the new policy. RED before: the task closed the attempt by the old policy
+     * while the writer was replacing it.
+     */
+    public function test_the_task_leaves_an_attempt_whose_policy_is_being_written(): void {
+        $this->resetAfterTest();
+        $this->require_concurrent_processes();
+        $this->preventResetByRollback();
+        $this->activity(['catquiz_expirypolicy' => 3600]);
+        $attempt = $this->open_attempt(2 * HOURSECS);
+        $answers = $this->at_the_same_time(2, function (int $i) {
+            if ($i === 1) {
+                $lock = expiry_policy::lock_settings((int) $this->quiz->id);
+                $this->signal('writer-holds');
+                $this->wait_for('task-done');
+                $lock->release();
+                return 'released';
+            }
+            $this->wait_for('writer-holds');
+            try {
+                return $this->run_task();
+            } finally {
+                $this->signal('task-done');
+            }
+        });
+        $this->assertArrayNotHasKey('error', $answers[0], $answers[0]['error'] ?? '');
+        $this->assertMatchesRegularExpression(
+            '/attempt ' . $attempt . ' .*: locked - the settings of the test are being written; the next run tries again/',
+            $answers[0]['ok']
+        );
+        $this->assertSame(['inprogress', 2], $this->state($attempt));
+        expiry_policy::set_for_activity((int) $this->quiz->id, expiry_policy::NONE);
+        $this->assertStringContainsString('unlimited 1 [' . $attempt . ']', $this->run_task());
+        $this->assertSame('inprogress', $this->state($attempt)[0]);
     }
 }

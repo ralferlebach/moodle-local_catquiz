@@ -613,6 +613,9 @@ jobs:
         env:
           # The concurrency tests (pcntl) fail instead of being skipped: a skip is no green (audit 18.10.).
           CATQUIZ_REQUIRE_CONCURRENCY: '1'
+          # Issue #180 (audit 30.11.2026): what each process of the single-flight tests did - scope, revision, reason of
+          # the miss, lock wait, second read, loads, published - as JSON in the evidence artifact of the cell.
+          CATQUIZ_TEST_ARTIFACTS: ${{ github.workspace }}/ci-logs/evidence/pool-single-flight
         # Re-audit 19.11.2026 (CI P0): the call moodle-plugin-ci makes - vendor/bin/phpunit with the testsuite of the
         # component, from the Moodle root - plus a JUnit log, which the evidence step below reads.
         run: |
