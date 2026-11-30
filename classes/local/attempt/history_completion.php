@@ -278,28 +278,42 @@ class history_completion {
         if (!$questionids) {
             return [];
         }
-        $select = "SELECT %s AS questionid, i.catscaleid, p.difficulty, p.status, p.usable, s.name AS scalename
+        // Issue #157 (audit 30.11.2026): the parameters by the contract of the pool - the active parameters of this very
+        // item, in its context, for its question (or none) -, not every row activeparamid points to. A reference that
+        // does not resolve shows no parameters, never those of another item, context or question. Of two items of a
+        // question in the context, the one whose parameters resolve, then the lower id - as the pool chooses
+        // (catscale::one_row_per_question()). RED before: the older item without parameters (a pilot) won over the
+        // newer one with them, and a broken reference showed foreign parameters.
+        $select = "SELECT %s AS questionid, %s AS itemversion, i.id AS itemid, i.catscaleid, p.id AS paramid,
+                          p.difficulty, p.status, p.usable, s.name AS scalename
                      FROM {local_catquiz_items} i
-                LEFT JOIN {local_catquiz_itemparams} p ON p.id = i.activeparamid
+                LEFT JOIN {local_catquiz_itemparams} p
+                       ON p.id = i.activeparamid AND p.itemid = i.id AND p.contextid = i.contextid
+                          AND (p.componentid = i.componentid OR COALESCE(p.componentid, 0) = 0)
                 LEFT JOIN {local_catquiz_catscales} s ON s.id = i.catscaleid";
+        $better = fn(\stdClass $row, ?\stdClass $kept): bool => $kept === null
+            || ($row->paramid !== null && $kept->paramid === null);
         [$insql, $params] = $DB->get_in_or_equal($questionids, SQL_PARAMS_NAMED, 'q');
         $items = [];
         $records = $DB->get_recordset_sql(
-            sprintf($select, 'i.componentid') . "
+            sprintf($select, 'i.componentid', '0') . "
               WHERE i.componentname = 'question' AND i.contextid = :contextid AND i.componentid $insql
            ORDER BY i.id",
             $params + ['contextid' => $contextid]
         );
         foreach ($records as $record) {
-            $items[(int) $record->questionid] = $items[(int) $record->questionid] ?? $record;
+            if ($better($record, $items[(int) $record->questionid] ?? null)) {
+                $items[(int) $record->questionid] = $record;
+            }
         }
         $records->close();
         $other = array_values(array_diff($questionids, array_keys($items)));
         if ($other) {
             // The question the slot used is a version whose item points to another version of the same entry.
             [$insql, $params] = $DB->get_in_or_equal($other, SQL_PARAMS_NAMED, 'v');
+            // The newest version with an item first; among the items of that version, the rule above.
             $records = $DB->get_recordset_sql(
-                sprintf($select, 'qv.questionid') . "
+                sprintf($select, 'qv.questionid', 'qvi.version') . "
                   JOIN {question_versions} qvi ON qvi.questionid = i.componentid
                   JOIN {question_versions} qv ON qv.questionbankentryid = qvi.questionbankentryid
                  WHERE i.componentname = 'question' AND i.contextid = :contextid AND qv.questionid $insql
@@ -307,7 +321,10 @@ class history_completion {
                 $params + ['contextid' => $contextid]
             );
             foreach ($records as $record) {
-                $items[(int) $record->questionid] = $items[(int) $record->questionid] ?? $record;
+                $kept = $items[(int) $record->questionid] ?? null;
+                if ($kept === null || ($kept->itemversion === $record->itemversion && $better($record, $kept))) {
+                    $items[(int) $record->questionid] = $record;
+                }
             }
             $records->close();
         }

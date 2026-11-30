@@ -55,6 +55,13 @@ final class pool_revision {
     private const GLOBAL = 'g';
 
     /**
+     * Test seam (issue #180): called when a token was found missing, before it is created - where two requests that
+     * both found it missing meet.
+     * @var \Closure|null
+     */
+    public static ?\Closure $beforecreate = null;
+
+    /**
      * The revision of the pools of a scale in a CAT context.
      *
      * @param int $contextid
@@ -65,17 +72,49 @@ final class pool_revision {
         $cache = self::cache();
         $keys = [self::GLOBAL, 'c' . $contextid, 'r' . $rootid, 'cr' . $contextid . '_' . $rootid];
         $tokens = $cache->get_many($keys);
-        $missing = [];
-        foreach ($keys as $key) {
-            if (($tokens[$key] ?? false) === false) {
-                $tokens[$key] = self::new_token();
-                $missing[$key] = $tokens[$key];
+        if (in_array(false, $tokens, true) || count($tokens) < count($keys)) {
+            if (self::$beforecreate !== null) {
+                (self::$beforecreate)($keys);
             }
-        }
-        if ($missing) {
-            $cache->set_many($missing);
+            $tokens = self::create_missing($keys);
         }
         return implode('.', array_map(fn($key) => $tokens[$key], $keys));
+    }
+
+    /**
+     * Creates the tokens that are missing - after a purge, an eviction - once for all processes (issue #180).
+     *
+     * Before, every request that found a token missing wrote one of its own: requests that started together each
+     * computed another key, and the last writer of each token won, so a pool could be built under a mix of tokens
+     * nobody asked for, and each request built its own pool. Under the lock the tokens are read again and only those
+     * still missing are written: whoever comes after reads them. The lock is the innermost one (catscale's pool lock
+     * may be held when it is taken). Without the lock in time, the tokens are written as before - a pool too many,
+     * no wrong pool: a key always names the tokens it was built for.
+     *
+     * @param string[] $keys
+     * @return array key => token
+     */
+    private static function create_missing(array $keys): array {
+        $cache = self::cache();
+        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', 10);
+        try {
+            $tokens = $cache->get_many($keys);
+            $missing = [];
+            foreach ($keys as $key) {
+                if (($tokens[$key] ?? false) === false) {
+                    $tokens[$key] = self::new_token();
+                    $missing[$key] = $tokens[$key];
+                }
+            }
+            if ($missing) {
+                $cache->set_many($missing);
+            }
+            return $tokens;
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
     }
 
     /**
@@ -191,6 +230,35 @@ final class pool_revision {
             }
             \cache_helper::purge_by_definition($definition['component'], $definition['area']);
         }
+    }
+
+    /**
+     * Invalidates pools for a deployment (cli/invalidate_runtime_pools.php; issues #157, #179, #180): new revisions for
+     * the pools named, nothing else - no session, no progress, no feedback, no other context, no table.
+     *
+     * @param int $contextid a CAT context, 0: every context
+     * @param int $scaleid a scale (its root is meant), 0: every scale
+     * @param bool $all every pool
+     * @return string what got a new revision
+     */
+    public static function invalidate_for_deployment(int $contextid, int $scaleid, bool $all): string {
+        if ($all) {
+            self::all_changed();
+            return 'every pool';
+        }
+        if ($contextid > 0 && $scaleid > 0) {
+            self::params_changed($contextid, [$scaleid]);
+            return "the pools of root scale " . self::root_of($scaleid) . " in context $contextid";
+        }
+        if ($contextid > 0) {
+            self::context_changed($contextid);
+            return "the pools of context $contextid";
+        }
+        if ($scaleid > 0) {
+            self::scale_changed($scaleid);
+            return "the pools of root scale " . self::root_of($scaleid) . " in every context";
+        }
+        throw new \coding_exception('Name a context, a scale or all.');
     }
 
     /**

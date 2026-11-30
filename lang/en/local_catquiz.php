@@ -575,6 +575,7 @@ $string['likelihood'] = 'Likelihood';
 $string['local_catquiz_toggle_testitemstatus_message'] = 'Testitem status was updated';
 $string['localcalculations'] = "Calculations for local data";
 $string['localcalculationshelp'] = "Update local item parameters based on local response data";
+$string['locktimeout'] = 'The operation timed out while waiting for a lock. Please try again.';
 $string['logsafter'] = 'Logs after';
 $string['logsbefore'] = 'Logs before';
 $string['lowerlimit'] = 'Lower limit';

@@ -79,6 +79,15 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
     /** @var int Activities whose kept and unlimited attempts the log lists one by one; the rest in a sum. */
     public const LOGGED_ACTIVITIES = 50;
 
+    /** @var int Attempt ids a line of the log names per activity and decision; the rest as a number (#178 AK05). */
+    public const LOGGED_ATTEMPTS = 20;
+
+    /**
+     * The attempts kept or left without a limit by the policy of the start of the run: activity => decision => ids.
+     * @var array
+     */
+    private array $quiet = [];
+
     /**
      * Holds adaptivequiz records as stdClass entires.
      * @var array
@@ -115,6 +124,7 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
         mtrace("Running cancel_expired_attempts task.");
         $this->currenttime = time();
         $this->policies = [];
+        $this->quiet = [];
 
         $sql = <<<SQL
         SELECT aa.*
@@ -133,15 +143,14 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
         $statusmessage = get_string('attemptclosedbytimelimit', 'local_catquiz');
         require_once($CFG->dirroot . '/mod/adaptivequiz/locallib.php');
         $decisions = [];
-        $quiet = [];
         foreach ($records as $record) {
             $decision = $this->decide($record, $statusmessage);
             $decisions[$decision] = ($decisions[$decision] ?? 0) + 1;
-            if ($decision === 'kept' || $decision === 'unlimited') {
-                $quiet[(int) $record->instance][$decision] = ($quiet[(int) $record->instance][$decision] ?? 0) + 1;
-            }
         }
-        $this->log_quiet($quiet);
+        // Issue #178 AK05 (audit 30.11.2026): only the attempts the policy of the start of the run kept, with that policy. The
+        // ones kept under the lock by a policy changed meanwhile have a line of their own, with the policy of then -
+        // before, they were counted here under the policy of the start, which the log then contradicted.
+        $this->log_quiet($this->quiet);
         ksort($decisions);
         $summary = implode(', ', array_map(fn($k, $v) => "$k $v", array_keys($decisions), $decisions));
         mtrace(sprintf(
@@ -163,9 +172,11 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
     public function decide(stdClass $record, string $statusmessage): string {
         $policy = $this->policy_of((int) $record->instance);
         if ($policy->seconds === null) {
+            $this->quiet[(int) $record->instance]['unlimited'][] = (int) $record->id;
             return 'unlimited';
         }
         if (!$policy->expired((int) $record->timecreated, $this->currenttime)) {
+            $this->quiet[(int) $record->instance]['kept'][] = (int) $record->id;
             return 'kept';
         }
         $resource = 'adaptivequiz_itemadministration_' . (int) $record->instance . '_' . (int) $record->userid;
@@ -203,28 +214,47 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
             $this->log($record, $policy, 'ended', 'completed or removed by another request meanwhile');
             return 'ended';
         }
-        // Issue #178 AK03 (audit 28.11.2026): the policy read again under the lock, not the one of the start of the run - the
-        // lab may have set "none" or a longer limit meanwhile. RED before: the attempt was closed by the old limit.
-        $policy = expiry_policy::for_activity((int) $current->instance);
-        if ($policy->seconds === null) {
-            $this->log($current, $policy, 'unlimited', 'the policy changed meanwhile');
-            return 'unlimited';
-        }
-        if (!$policy->expired((int) $current->timecreated, time())) {
-            $this->log($current, $policy, 'kept', 'the limit changed meanwhile');
-            return 'kept';
-        }
-        // Issue #178 AK04: the completion, the status and what they write, all or nothing. A failure leaves the attempt open
-        // for the next run - no attempt complete without its status, no grade without its end.
-        $transaction = $DB->start_delegated_transaction();
+        // Issue #178 AK04 (audit 30.11.2026): the policy is read again and the attempt closed under the lock of the settings
+        // of the test too - the lock its writers hold (expiry_policy::set_for_activity(), the save of the activity). A
+        // writer comes before the read (the attempt is decided by its policy) or after the commit (the attempt was closed
+        // by the policy before it), never between the two. Lock order: item administration, then the settings, then
+        // the pool (catscale); no writer of the settings takes the lock of an item administration.
+        // RED before: a policy written after the read and before the commit did not stop the closure.
         try {
-            $completed = $this->complete($current, $statusmessage);
-            if (self::$beforecommit !== null) {
-                (self::$beforecommit)($current);
+            $settingslock = expiry_policy::lock_settings((int) $current->instance, self::$locktimeout);
+        } catch (\moodle_exception $e) {
+            if ($e->errorcode !== 'locktimeout') {
+                throw $e;
             }
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            $transaction->rollback($e);
+            $this->log($current, $policy, 'locked', 'the settings of the test are being written; the next run tries again');
+            return 'locked';
+        }
+        try {
+            // Issue #178 AK03 (audit 28.11.2026): the policy read again, not the one of the start of the run - the lab may
+            // have set "none" or a longer limit meanwhile. RED before: the attempt was closed by the old limit.
+            $policy = expiry_policy::for_activity((int) $current->instance);
+            if ($policy->seconds === null) {
+                $this->log($current, $policy, 'unlimited', 'the policy changed meanwhile');
+                return 'unlimited';
+            }
+            if (!$policy->expired((int) $current->timecreated, time())) {
+                $this->log($current, $policy, 'kept', 'the limit changed meanwhile');
+                return 'kept';
+            }
+            // Issue #178 AK04: the completion, the status and what they write, all or nothing. A failure leaves the
+            // attempt open for the next run - no attempt complete without its status, no grade without its end.
+            $transaction = $DB->start_delegated_transaction();
+            try {
+                $completed = $this->complete($current, $statusmessage);
+                if (self::$beforecommit !== null) {
+                    (self::$beforecommit)($current);
+                }
+                $transaction->allow_commit();
+            } catch (\Throwable $e) {
+                $transaction->rollback($e);
+            }
+        } finally {
+            $settingslock->release();
         }
         // After the commit: a request that fills the caches again reads the closed attempt.
         cache_helper::purge_by_event('changesinquizattempts');
@@ -237,28 +267,37 @@ class cancel_expired_attempts extends \core\task\scheduled_task {
     }
 
     /**
-     * One line per activity for the attempts kept and the ones without a limit: they are not logged one by one, but
-     * the log says which policy kept them (#178 AK05). At most LOGGED_ACTIVITIES lines; the rest in one sum.
+     * One line per activity for the attempts kept and the ones without a limit by the policy of the start of the run:
+     * they are not logged one by one, but the log says which policy kept them and which attempts (#178 AK05) - the
+     * attempt ids of the activity (adaptivequiz_attempt.id), at most LOGGED_ATTEMPTS per decision, the rest as a
+     * number; no user, no answer. At most LOGGED_ACTIVITIES lines; the rest in one sum.
      *
-     * @param array $quiet activity id => decision => count
+     * @param array $quiet activity id => decision => attempt ids
      */
     private function log_quiet(array $quiet): void {
         ksort($quiet);
         $shown = 0;
         $rest = [];
-        foreach ($quiet as $activity => $counts) {
+        foreach ($quiet as $activity => $ids) {
             if ($shown >= self::LOGGED_ACTIVITIES) {
-                foreach ($counts as $decision => $count) {
-                    $rest[$decision] = ($rest[$decision] ?? 0) + $count;
+                foreach ($ids as $decision => $list) {
+                    $rest[$decision] = ($rest[$decision] ?? 0) + count($list);
                 }
                 continue;
             }
             $policy = $this->policy_of($activity);
-            ksort($counts);
+            ksort($ids);
+            $parts = [];
+            foreach ($ids as $decision => $list) {
+                sort($list);
+                $named = array_slice($list, 0, self::LOGGED_ATTEMPTS);
+                $more = count($list) - count($named);
+                $parts[] = sprintf('%s %d [%s%s]', $decision, count($list), implode(' ', $named), $more ? " +$more" : '');
+            }
             mtrace(sprintf(
                 '  activity %d: %s; limit %s s (%s%s)',
                 $activity,
-                implode(', ', array_map(fn($k, $v) => "$k $v", array_keys($counts), $counts)),
+                implode(', ', $parts),
                 $policy->seconds === null ? 'none' : (string) $policy->seconds,
                 $policy->source,
                 $policy->note !== '' ? ', ' . $policy->note : ''

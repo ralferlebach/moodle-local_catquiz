@@ -410,12 +410,13 @@ final class runtime_pool_test extends advanced_testcase {
             $expected[(int) $this->questions[$i]->id] = 1;
             $this->assertSame($expected, $answer['ok'], "Person $i sees the same pool, and only their own question as seen.");
         }
+        // Issue #179 DoD1 (audit 30.11.2026): checked always, not only when the pool happened to be in the store - in 3 of
+        // 10 runs on 4.5 it was not (each process wrote revision tokens of its own; #180: once, under a lock, now).
         $cached = $poolcache->get(catscale::pool_key($this->contextid, false, $this->scaleid, []));
-        if ($cached !== false) {
-            foreach ($cached as $row) {
-                $this->assertEmpty($row->userattempts ?? null, 'Nothing of a person in the shared pool.');
-                $this->assertEmpty($row->userlastattempttime ?? null, 'Nothing of a person in the shared pool.');
-            }
+        $this->assertNotFalse($cached, 'The pool the processes built is in the store.');
+        foreach ($cached as $row) {
+            $this->assertEmpty($row->userattempts ?? null, 'Nothing of a person in the shared pool.');
+            $this->assertEmpty($row->userlastattempttime ?? null, 'Nothing of a person in the shared pool.');
         }
     }
 

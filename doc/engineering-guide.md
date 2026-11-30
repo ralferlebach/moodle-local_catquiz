@@ -434,6 +434,20 @@ wurde gelöscht, während ein anderer Request ihn las; der Datei-Cache prüft er
 Abhängige Cache-Einträge deshalb nicht löschen, sondern über einen Fingerabdruck ihrer Quelle validieren
 (`catscale::hierarchy()`).
 
+**Nachtrag 30.11.2026 (#180): Teurer Cache-Eintrag, viele Leser.**
+- Ein Eintrag, dessen Aufbau Sekunden kostet, braucht einen Loader je Schlüssel: eine Sperre je Scope (Moodle Lock
+  API), unter der Sperre den Cache noch einmal lesen, die Revision vor und nach dem Laden vergleichen. Ein Fehler oder
+  ein Timeout veröffentlicht nichts und lädt nicht ohne Sperre.
+- **Static-Acceleration verdeckt Änderungen anderer Prozesse** für die ganze Dauer eines Requests. Werte, deren
+  Änderung ein Request während seines Laufs sehen muss (Revisions-Token), gehören in einen Cache ohne sie.
+- **„Fehlt, also schreibe ich einen“** ist ein Wettlauf, wenn viele gleichzeitig fehlen: Fehlendes einmal unter einer
+  Sperre anlegen.
+- **Sperr-Reihenfolge festhalten** (Itemadministration → Einstellungen eines Tests → Pool → Revisions-Token): unter einer
+  Sperre nur spätere nehmen.
+- **Konkurrenz mit echten Prozessen testen** (`tests/fixtures/concurrent_processes.php`), mit Barrieren statt Sleeps
+  (`signal()`, `wait_for()`, `first()`). Zähler je Prozess zurückgeben und auf sie prüfen, nicht auf zufällige
+  Cache-Treffer. Eine Prüfung, die nur bei einem Treffer läuft (81 oder 87 Assertions), ist keine Prüfung.
+
 ## 7. Checkliste vor Auslieferung
 
 1. Alle 7 Modell-Suiten grün (erwartete Test-/Skip-Zahlen unverändert).

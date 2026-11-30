@@ -79,6 +79,17 @@ expiry_policy::for_activity($adaptivequizid)->describe();              // ['seco
     jedes andere Ende: Finalisierung, Note, Abschluss, Ereignis.
 - Abschluss und Engine-Status laufen in einer Transaktion (AK04, seit 28.11.2026). Ein Fehler darin lässt den Versuch
   offen und unverändert; der nächste Lauf schließt ihn. Die Caches werden erst nach dem Commit geleert.
+- Seit 30.11.2026 (AK04): Das Neulesen der Policy und der Abschluss bis zum Commit laufen auch unter der Sperre der
+  Einstellungen des Tests (`testsettings_<Aktivität>`, `expiry_policy::lock_settings()`). Dieselbe Sperre halten die
+  Schreiber: das Lab mit `set_for_activity()` und das Speichern der Aktivität.
+  - Ein Schreiber kommt damit entweder vor dem Lesen (der Versuch wird nach seiner Policy entschieden) oder nach dem
+    Commit (der Versuch ist nach der Policy davor geschlossen), nie dazwischen.
+  - Hält ein Schreiber die Sperre, bleibt der Versuch für den nächsten Lauf (`locked`, „the settings of the test are
+    being written“).
+  - `set_for_activity()` leert den Cache der Testumgebungen vor der Freigabe der Sperre, nicht danach.
+  - **Sperr-Reihenfolge:** Itemadministration, dann Einstellungen, dann Pool (#180). Kein Schreiber der Einstellungen
+    nimmt eine Sperre der Itemadministration, daher kein Deadlock.
+  - Linearisierbar heißt hier: Für jeden Versuch gilt genau eine Policy, die zum Zeitpunkt des Commits gültige.
 
 **Status und Gültigkeit:**
 - Den Engine-Status „durch Zeitlimit geschlossen“ bekommt nur ein Versuch, den dieser Lauf geschlossen hat.
@@ -92,14 +103,18 @@ expiry_policy::for_activity($adaptivequizid)->describe();              // ['seco
 **Log** (AK05, ohne Nutzer und Antworten):
 - je Versuch für `closed`, `locked`, `ended`, `error` und für eine unter der Sperre geänderte Policy;
 - `kept` und `unlimited` je Aktivität in einer Zeile mit Grenze und Quelle, höchstens 50 Aktivitäten, der Rest als
-  Summe;
+  Summe. Seit 30.11.2026 mit den IDs der Versuche (`adaptivequiz_attempt.id`, höchstens 20 je Entscheidung, der Rest
+  als Zahl). In der Zeile stehen nur die Versuche, die die Policy vom Beginn des Laufs entschieden hat. Ein Versuch,
+  den unter der Sperre eine inzwischen geänderte Policy offen hält, steht in einer eigenen Zeile mit dieser Policy.
+  Vorher wurde er in der Zeile der Aktivität unter der alten Policy mitgezählt, und das Log widersprach sich;
 - bei `error` Klasse und Code des Fehlers, nicht seine Meldung (sie kann SQL oder Daten einer Person enthalten).
 
 ```
   attempt 123 (activity 45): closed - time over; limit 86400 s (site-default, no time limit of the test), run time 90012 s, last change 33 s ago
   attempt 124 (activity 46): error - dml_write_exception dmlwriteexception; the next run tries again; limit 3600 s (test-policy-seconds), run time 7300 s, last change 12 s ago
-  activity 45: kept 1; limit 86400 s (site-default, no time limit of the test)
-  activity 47: unlimited 50; limit none s (test-policy-none)
+  attempt 125 (activity 48): unlimited - the policy changed meanwhile; limit none s (test-policy-none), run time 7300 s, last change 40 s ago
+  activity 45: kept 1 [130]; limit 86400 s (site-default, no time limit of the test)
+  activity 47: unlimited 50 [201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 +30]; limit none s (test-policy-none)
 Processed 53 open attempts in 1 seconds and marked 1 as completed (closed 1, error 1, kept 1, unlimited 50)
 ```
 
@@ -112,11 +127,17 @@ Processed 53 open attempts in 1 seconds and marked 1 as completed (closed 1, err
 | `cancel_expired_attempts_policy_test` | Policy des Labs (Run-103-Fall); beide Schreibweisen; Standard nicht gesetzt; Sperre eines Requests; inzwischen abgeschlossen; inzwischen gelöscht; Log ohne Nutzer. Seit 28.11.: Policy unter der Sperre neu gelesen (`none`, längere Grenze); Fehler im Abschluss lässt den Versuch offen, Log ohne Meldung; kaputte Einstellungen nicht überschrieben; Aktivität ohne Einstellungen gemeldet; Speichern der Aktivität behält die Policy; Sperre der Einstellungen; Log je Aktivität |
 | `cancel_expired_attempts_run_test`, `…_path_test` | Abschluss über die Aktivität, Stoppcode, Finalisierung |
 
-Zahntests: 7 Schranken (27.11.) und 8 weitere (28.11.), je einzeln zurückgenommen, alle rot, beide Linien.
+| `cancel_expired_attempts_policy_test::test_a_writer_cannot_change_the_policy_between_the_read_and_the_commit` (30.11.) | zwei echte Prozesse, Reihenfolge durch Barrieren: Der Task steht vor dem Commit, der Schreiber versucht die Sperre der Einstellungen – `locktimeout` –, schreibt dann nach dem Commit. Versuch geschlossen nach der alten Grenze, Policy danach `none`. |
+| `…::test_the_task_leaves_an_attempt_whose_policy_is_being_written` (30.11.) | zwei Prozesse: Ein Schreiber hält die Sperre, der Task lässt den Versuch offen (`locked`). Der nächste Lauf liest die neue Policy. |
+| `…::test_the_lines_of_the_kept_attempts_name_them_and_the_policy_that_decided` (30.11.) | 23 Versuche ohne Grenze: 20 IDs und „+3“; ein unter der Sperre wegen geänderter Policy offen gelassener Versuch steht nicht in der Zeile der Aktivität |
 
-**Offen (DoD02):**
-- Integration mit echter Engine-Antwort im selben Augenblick, also mit einem zweiten Prozess. Der Test simuliert den
-  Request über die gehaltene Sperre.
+Zahntests: 7 Schranken (27.11.), 8 weitere (28.11.) und 3 am 30.11.: Task ohne Sperre der Einstellungen,
+Zählung unter der alten Policy, Zeile ohne IDs. Jeder wurde einzeln zurückgenommen; alle rot, beide Linien.
+
+**Offen (DoD02, AK04 teilweise):**
+- Integration mit echter Engine-Antwort im selben Augenblick. Der Wettlauf Schreiber gegen Task läuft seit 30.11. mit
+  zwei echten Prozessen. Letzte Antwort, Resume und Cleanup gegen den Task laufen weiter über die gehaltene Sperre der
+  Itemadministration, nicht über einen echten Frage-Request des Hosts.
 - Der Fehler im Abschluss ist über einen Haken vor dem Commit eingespeist (`cancel_expired_attempts::$beforecommit`),
   nicht in Host, Finalisierung oder Notenbuch selbst.
 - Ein Lab-E2E im Stil von Run 103 (liegt beim Lab).

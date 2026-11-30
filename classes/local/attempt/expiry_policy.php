@@ -173,15 +173,19 @@ final class expiry_policy {
      * The lock under which the settings of the test of an activity are read and written by more than one writer: the
      * lab (set_for_activity()) and the save of the activity (catquiz_handler, carry_over()).
      *
+     * The task that closes expired attempts takes it too (#178 AK04), under the lock of the item administration of the
+     * attempt: a writer cannot change the policy between the task's read of it and its commit.
+     *
      * @param int $adaptivequizid
+     * @param int|null $timeout seconds to wait; default $locktimeout
      * @return \core\lock\lock
-     * @throws \moodle_exception locktimeout, when another writer holds it longer than $locktimeout seconds
+     * @throws \moodle_exception locktimeout, when another one holds it longer than that
      */
-    public static function lock_settings(int $adaptivequizid): \core\lock\lock {
+    public static function lock_settings(int $adaptivequizid, ?int $timeout = null): \core\lock\lock {
         $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')
-            ->get_lock('testsettings_' . $adaptivequizid, self::$locktimeout);
+            ->get_lock('testsettings_' . $adaptivequizid, $timeout ?? self::$locktimeout);
         if (!$lock) {
-            throw new \moodle_exception('locktimeout');
+            throw new \moodle_exception('locktimeout', 'local_catquiz');
         }
         return $lock;
     }
@@ -248,10 +252,12 @@ final class expiry_policy {
             } catch (\Throwable $e) {
                 $transaction->rollback($e);
             }
+            // Issue #178 AK04 (audit 30.11.2026): purged before the lock is released - a reader under the lock reads the new
+            // settings, not the cached ones. Before, the purge came after the release.
+            \cache_helper::purge_by_event('changesintestenvironments');
         } finally {
             $lock->release();
         }
-        \cache_helper::purge_by_event('changesintestenvironments');
         return count($decoded);
     }
 

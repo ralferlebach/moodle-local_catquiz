@@ -64,6 +64,26 @@ class catscale {
     /** @var string Session key of the generation of the question statistics of a person (issue #146). */
     private const STATS_GENERATION_KEY = 'userquestionstatsgeneration';
 
+    /** @var int Seconds a request waits for the loader of a missing pool (issue #180), then it reads once more. */
+    public static int $poollocktimeout = 60;
+
+    /** @var array[] What the loads of pools in this request did (issue #180): see load_pool_once(). */
+    public static array $poolstats = [];
+
+    /**
+     * Test seam (issue #180): called under the lock of the pool, after the second read missed, before the load. A
+     * failure there is a failure of the load.
+     * @var \Closure|null
+     */
+    public static ?\Closure $beforeload = null;
+
+    /**
+     * Test seam (issues #179, #180): called with the key of the pool after it was computed, before the store is read -
+     * where a request that computed the key of a revision reads the pool while another one changes it.
+     * @var \Closure|null
+     */
+    public static ?\Closure $beforeread = null;
+
     /**
      *
      * @var stdClass $catscale.
@@ -475,6 +495,9 @@ class catscale {
         $poolkey = self::pool_key($contextid, $includesubscales, (int) $this->catscale->id, $selectedsubscales);
         $poolcache = cache::make('local_catquiz', 'runtimepool');
         $lastkey = 'last_' . self::pool_base_key($contextid, $includesubscales, (int) $this->catscale->id, $selectedsubscales);
+        if (self::$beforeread !== null) {
+            (self::$beforeread)($poolkey);
+        }
         // Issue #136: whether the pool came from the cache, and what a miss costs.
         timeline::start('pool:cache_lookup');
         $testitems = $poolcache->get($poolkey);
@@ -484,18 +507,8 @@ class catscale {
         ]);
 
         if ($testitems === false) {
-            // Issue #147: the cached pool is canonical - by question id - whatever order the first caller asked
-            // for; the order is applied below, on every return. Before, the key held no order, and the order of
-            // whoever filled the cache was the order of everybody after.
-            $testitems = $this->load_pool($contextid, $includesubscales, null, $selectedsubscales);
-            ksort($testitems, SORT_NUMERIC);
-            timeline::span('pool:cache_write', fn() => $poolcache->set($poolkey, $testitems), ['pool_items' => count($testitems)]);
-            // Issue #146: the store holds few pools per pool key, not one per revision ever built.
-            // Issue #179: the pool of the revision before is kept - a request that computed its key before the change
-            // may be reading it right now. Before, it was deleted here; the file store of Moodle checks that a file
-            // exists and then opens it, and a deletion in between was a warning (4.5) or a miss in that request. The
-            // pool before that one is dropped: the current pool and the one before stay, at most.
-            self::keep_two_revisions($poolcache, $lastkey, $poolkey);
+            // Issue #180: one loader per pool, not one per request that missed it (single-flight).
+            $testitems = $this->load_pool_once($poolcache, $contextid, $includesubscales, $selectedsubscales, $poolkey, $lastkey);
         }
         $testitems = self::order_pool($testitems, $orderby);
 
@@ -544,6 +557,155 @@ class catscale {
             return (int) $a <=> (int) $b;
         });
         return $testitems;
+    }
+
+    /**
+     * Issue #180: builds a missing pool once per pool and revision, whatever the number of requests that miss it at
+     * the same time (single-flight), and publishes it only for the revision it was built for.
+     *
+     * The contract (doc/issue-180-single-flight.md):
+     * - One lock per pool scope (the pool key without its revision, `runtimepool_<sha1 of the base key>`), from the
+     *   lock factory of the site (advisory locks on PostgreSQL and MariaDB). No global lock: other pools are built
+     *   at the same time.
+     * - Under the lock the key is computed again - the revision may have changed while the request waited - and the
+     *   shared store is read again: whoever waited reads the pool the first one built and loads nothing.
+     * - The revision is compared before and after the load. When it changed during the load, the pool is not
+     *   published: it may hold rows of before and after the change. This request uses it - it asked before the
+     *   change -, the next request builds the pool of the new revision.
+     * - A failure of the load publishes nothing; the lock is released, the next request in line loads. The request
+     *   gets the exception, never an empty pool.
+     * - No lock within $poollocktimeout seconds: the store is read once more; if the pool is still missing, the
+     *   request fails with locktimeout. No load without the lock - that would be the stampede again.
+     * - Lock order: this lock is the innermost one. The lock of the item administration (host) and the lock of the
+     *   settings of a test (#178) may be held when it is taken; nothing is taken while it is held.
+     * - The record of the revisions (keep_two_revisions(), #179) is written under the same lock: two writers of the
+     *   same pool can no longer drop the pool of each other's revision.
+     *
+     * What happened is in self::$poolstats (per request, for tests and the trace): scope and revision as short
+     * hashes, the reason of the miss, the time waited for the lock, the result of the second read, loads, whether
+     * the pool was published - no data of a person.
+     *
+     * @param \cache $poolcache
+     * @param int $contextid
+     * @param bool $includesubscales
+     * @param array $selectedsubscales
+     * @param string $poolkey the key that missed
+     * @param string $lastkey the record of the revisions of this pool
+     * @return array the pool, by question id
+     */
+    private function load_pool_once(
+        \cache $poolcache,
+        int $contextid,
+        bool $includesubscales,
+        array $selectedsubscales,
+        string $poolkey,
+        string $lastkey
+    ): array {
+        $stat = [
+            'scope' => substr(sha1($lastkey), 0, 12),
+            'revision' => substr(sha1($poolkey), 0, 12),
+            'reason' => self::miss_reason($poolcache, $lastkey, $poolkey),
+            'lockwait_ms' => 0.0,
+            'recheck' => null,
+            'loads' => 0,
+            'published' => false,
+            'outcome' => null,
+        ];
+        timeline::start('pool:single_flight');
+        $start = hrtime(true);
+        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')
+            ->get_lock('runtimepool_' . sha1($lastkey), self::$poollocktimeout);
+        $stat['lockwait_ms'] = round((hrtime(true) - $start) / 1e6, 1);
+        try {
+            if (!$lock) {
+                $testitems = $poolcache->get($poolkey);
+                $stat['recheck'] = $testitems !== false ? 'hit' : 'miss';
+                if ($testitems !== false) {
+                    $stat['outcome'] = 'read after lock timeout';
+                    return $testitems;
+                }
+                $stat['outcome'] = 'lock timeout';
+                throw new moodle_exception('locktimeout', 'local_catquiz');
+            }
+            try {
+                // The revision may have changed while this request waited: the key of now.
+                $poolkey = self::pool_key($contextid, $includesubscales, (int) $this->catscale->id, $selectedsubscales);
+                $stat['revision'] = substr(sha1($poolkey), 0, 12);
+                $testitems = $poolcache->get($poolkey);
+                $stat['recheck'] = $testitems !== false ? 'hit' : 'miss';
+                if ($testitems !== false) {
+                    $stat['outcome'] = 'built by another request';
+                    return $testitems;
+                }
+                $stat['loads'] = 1;
+                if (self::$beforeload !== null) {
+                    (self::$beforeload)($stat);
+                }
+                // Issue #147: the cached pool is canonical - by question id - whatever order the first caller asked
+                // for; the order is applied by the caller, on every return.
+                $testitems = $this->load_pool($contextid, $includesubscales, null, $selectedsubscales);
+                ksort($testitems, SORT_NUMERIC);
+                $stat['rows'] = count($testitems);
+                if (timeline::enabled()) {
+                    // The size the store holds, only when the trace is on: serializing a large pool costs time.
+                    $stat['bytes'] = strlen(serialize($testitems));
+                }
+                $after = self::pool_key($contextid, $includesubscales, (int) $this->catscale->id, $selectedsubscales);
+                if ($after !== $poolkey) {
+                    $stat['outcome'] = 'revision changed during the load: not published';
+                    return $testitems;
+                }
+                timeline::span(
+                    'pool:cache_write',
+                    fn() => $poolcache->set($poolkey, $testitems),
+                    ['pool_items' => count($testitems)]
+                );
+                // Issue #146: the store holds few pools per pool key, not one per revision ever built.
+                // Issue #179: the pool of the revision before is kept - a request that computed its key before the
+                // change may be reading it right now; the one before that is dropped. Under the lock of the scope.
+                self::keep_two_revisions($poolcache, $lastkey, $poolkey);
+                $stat['published'] = true;
+                $stat['outcome'] = 'built and published';
+                return $testitems;
+            } catch (\Throwable $e) {
+                $stat['outcome'] = 'load failed: ' . get_class($e);
+                throw $e;
+            } finally {
+                $lock->release();
+            }
+        } finally {
+            // The last 100 per process: a long run (cron, CLI) does not collect them without end.
+            self::$poolstats = array_slice(array_merge(self::$poolstats, [$stat]), -100);
+            timeline::stop('pool:single_flight', [
+                'pool_scope' => $stat['scope'],
+                'pool_revision' => $stat['revision'],
+                'pool_miss_reason' => $stat['reason'],
+                'pool_lockwait_ms' => $stat['lockwait_ms'],
+                'pool_recheck' => (string) $stat['recheck'],
+                'pool_loads' => $stat['loads'],
+                'pool_published' => $stat['published'],
+                'pool_rows' => $stat['rows'] ?? 0,
+                'pool_bytes' => $stat['bytes'] ?? 0,
+            ]);
+        }
+    }
+
+    /**
+     * Why a pool was not in the store (issue #180): cold (no pool of this scope yet), revision (the pool of another
+     * revision is the newest one), evicted_or_expired (the pool of this revision was built, and is gone).
+     *
+     * @param \cache $poolcache
+     * @param string $lastkey
+     * @param string $poolkey
+     * @return string
+     */
+    private static function miss_reason(\cache $poolcache, string $lastkey, string $poolkey): string {
+        $record = $poolcache->get($lastkey);
+        $current = is_string($record) ? $record : (is_array($record) && count($record) === 2 ? $record[1] : null);
+        if (!is_string($current)) {
+            return 'cold';
+        }
+        return $current === $poolkey ? 'evicted_or_expired' : 'revision';
     }
 
     /**
@@ -671,9 +833,13 @@ class catscale {
         // the query then has a row per scale, both with the question id first, and get_records_sql()
         // kept one of them at random (and reported the duplicate). The selection plays a question once,
         // so it gets one row - the one of the scale the question was assigned to first, the lowest item id.
+        // Issue #180 AK4: the execution of the query and the hydration of its rows apart, inside the span as before.
         $pool = timeline::span(
             'pool:query',
-            fn() => self::one_row_per_question($DB->get_recordset_sql($sql, $params)),
+            function () use ($DB, $sql, $params): array {
+                $rows = timeline::span('pool:query_execute', fn() => $DB->get_recordset_sql($sql, $params));
+                return timeline::span('pool:query_hydrate', fn() => self::one_row_per_question($rows));
+            },
             ['pool_scales' => count($scaleids)]
         );
         // Issue #157: items of the context whose reference to active parameters does not resolve were left out by the

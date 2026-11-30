@@ -1,5 +1,46 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026113000, 30.11.2026)
+
+Nacharbeit zum Nacharbeitsauftrag vom 30.11.2026: P0 #180, #179, #178 AK04/AK05, #157. Der numerische Kern ist
+unverändert.
+
+- **#180, ein Loader je Pool (Single-flight)** (`doc/issue-180-single-flight.md`, neu):
+  - Ein fehlender Laufzeitpool wird je Pool und Revision einmal gebaut, egal wie viele Requests ihn gleichzeitig
+    verfehlen. Dafür gibt es eine Sperre je Pool-Scope (keine globale).
+  - Unter der Sperre werden Schlüssel und Cache neu gelesen.
+  - Die Revision wird vor und nach dem Laden verglichen; ändert sie sich dazwischen, wird nicht veröffentlicht.
+  - Ein Fehler oder ein Sperr-Timeout veröffentlicht nichts und gibt nie einen leeren Pool.
+  - Fehlende Revisions-Token werden einmal für alle unter einer Sperre geschrieben. Der Cache `runtimepoolrevision`
+    hat keine Static-Acceleration mehr.
+  - Messpunkte: `catscale::$poolstats` und der Span `pool:single_flight` (Scope, Revision, Grund des Fehltreffers,
+    Wartezeit, zweiter Blick, Ladevorgänge, veröffentlicht, Zeilen, Bytes). `pool:query` ist aufgeteilt in Ausführung
+    und Hydrierung.
+  - Neuer Test `pool_single_flight_test`, 11 Fälle mit echten Prozessen (2 und 30, zwei TTL-Wellen, drei Scopes
+    nebeneinander, Fehler, Revision während des Ladens, Timeout, Leser alter Revisionen, Isolation, fehlende
+    Revisions-Token). Er steht in der
+    Pflichtliste; die CI legt die Zähler als JSON in die Evidenz. 6 Zahntests je Linie.
+- **#179:**
+  - Die Aufbewahrung der vorigen Revision läuft unter der Sperre des Scopes.
+  - Die Isolation des geteilten Pools wird immer geprüft, nicht nur bei einem Treffer
+    (`runtime_pool_test::test_concurrent_attempts_of_several_persons`).
+  - Neu: `cli/invalidate_runtime_pools.php` für die selektive Invalidierung beim Deployment. Es setzt nur neue
+    Revisionen und leert keine Sitzung, keinen Fortschritt und keinen anderen Kontext (auch #157).
+- **#178 AK04/AK05** (`doc/issue-178-ablaufpolicy.md`):
+  - Der Task liest die Policy und schließt den Versuch unter der Sperre der Einstellungen des Tests. Ein Schreiber
+    kommt davor oder nach dem Commit, nie dazwischen. Hält ein Schreiber die Sperre, bleibt der Versuch für den nächsten
+    Lauf.
+  - `set_for_activity()` leert den Cache vor der Freigabe der Sperre.
+  - Die Log-Zeilen `kept`/`unlimited` nennen die IDs der Versuche (höchstens 20 je Entscheidung). Sie zählen nur, was
+    die Policy vom Beginn des Laufs entschieden hat.
+  - 3 neue Tests, davon 2 mit zwei echten Prozessen; 3 Zahntests je Linie.
+- **#157:** `history_completion::items()` (Rückfall des Verlaufs auf die Fragennutzung) liest die Parameter über den
+  Join des Pools und wählt wie der Pool. Ein älterer Pilot verdrängt nicht mehr das neuere Item mit Parametern, und
+  fremde Parameter erscheinen nicht mehr. Test mit 8 Fällen, 5 rot gegen den Push-Stand; 4 Zahntests je Linie.
+- Neuer Sprachstring `locktimeout`; die Ausnahme der Sperre der Einstellungen nutzt ihn jetzt auch (vorher ein
+  fehlender String im Kern).
+- Kein Schemawechsel. Die Cache-Definition `runtimepoolrevision` hat sich geändert, daher eine neue Version.
+
 ## 1.2.2 (2026112802, 28.11.2026)
 
 Nacharbeit zum Re-Audit vom 28.11.2026 morgens.
