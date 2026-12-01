@@ -48,6 +48,9 @@ final class population_policy_test extends advanced_testcase {
             'negative' => ['-1', true, 50, 'default-invalid'],
             'not a number' => ['abc', true, 50, 'default-invalid'],
             'fraction' => ['1.5', true, 50, 'default-invalid'],
+            'beyond the range' => ['1234567', true, 50, 'default-invalid'],
+            'beyond an integer' => ['99999999999999999999', true, 50, 'default-invalid'],
+            'largest' => ['999999', true, 999999, 'config'],
         ];
     }
 
@@ -239,9 +242,174 @@ final class population_policy_test extends advanced_testcase {
             $this->assertSame($value, get_config('local_catquiz', 'population_minimum'));
             $this->assertSame((int) $value, population_policy::effective()['threshold']);
         }
-        foreach (['-1', 'abc', '2.5'] as $value) {
+        foreach (['-1', 'abc', '2.5', '1234567', '99999999999999999999'] as $value) {
             admin_write_settings((object) ['s_local_catquiz_population_minimum' => $value]);
             $this->assertSame('400', get_config('local_catquiz', 'population_minimum'), "$value is refused");
+        }
+    }
+
+    /**
+     * A first question selector on a population of the test, as the database gives it: n persons with the ability
+     * -1 +/- 0.5, in context 7, scale 3.
+     *
+     * @param int $n
+     * @param array $policy
+     * @return firstquestionselector
+     */
+    private function selector_on_db(int $n, array $policy): firstquestionselector {
+        global $DB;
+        $rows = [];
+        foreach (self::population($n) as $i => $ability) {
+            $user = $this->getDataGenerator()->create_user();
+            $rows[] = (object) [
+                'userid' => $user->id, 'catscaleid' => 3, 'contextid' => 7, 'ability' => $ability->ability,
+                'standarderror' => 0.3, 'isvalid' => 1, 'timecreated' => 1000 + $i, 'timemodified' => 1000 + $i,
+            ];
+        }
+        $DB->insert_records('local_catquiz_personparams', $rows);
+        $selector = new firstquestionselector();
+        (new \ReflectionProperty($selector, 'context'))->setValue(
+            $selector,
+            ['contextid' => 7, 'catscaleid' => 3, 'population_policy' => $policy]
+        );
+        return $selector;
+    }
+
+    /**
+     * Populations and minimums for the first question selector on the database.
+     *
+     * @return array
+     */
+    public static function populations(): array {
+        return [
+            'default 50, 49' => [false, 49, null],
+            'default 50, 50' => [false, 50, -1.0],
+            'default 50, 51' => [false, 51, -1.0],
+            '1, 0' => ['1', 0, null],
+            '1, 1' => ['1', 1, -1.0],
+            '25, 24' => ['25', 24, null],
+            '25, 25' => ['25', 25, -1.0],
+            '25, 26' => ['25', 26, -1.0],
+            'off, 60' => ['0', 60, null],
+        ];
+    }
+
+    /**
+     * #181 AK02/DoD01 (re-audit 01.12.2026): the real first question selector on the rows of the database, with a
+     * positive minimum: n-1/n/n+1, and the mean as the formula before (sum / count) - the default 50 gives what the
+     * fixed 50 gave.
+     *
+     * @param mixed $setting
+     * @param int $persons
+     * @param float|null $mean
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('populations')]
+    public function test_the_first_question_selector_on_the_database($setting, int $persons, ?float $mean): void {
+        $this->resetAfterTest();
+        $selector = $this->selector_on_db($persons, population_policy::parse($setting));
+        $result = (new \ReflectionMethod($selector, 'get_mean_ability'))->invoke($selector);
+        if ($mean === null) {
+            $this->assertNull($result);
+        } else {
+            $this->assertEqualsWithDelta($mean, $result, 1e-12);
+        }
+    }
+
+    /**
+     * #181 AK02 (re-audit 01.12.2026): non-finite abilities do not count in the first question selector either - the
+     * rule of the estimation (updatepersonability). 50 rows, 2 of them NaN and INF: 48 persons, below 50, no mean;
+     * with a minimum of 48 the mean of the finite ones, not NaN. RED before: 50 rows counted, and the mean was NaN.
+     * The same population in both paths gives the same decision.
+     */
+    public function test_non_finite_abilities_count_in_neither_path(): void {
+        $this->resetAfterTest();
+        $population = self::population(50);
+        $population[0]->ability = NAN;
+        $population[1]->ability = INF;
+        $selector = new class ($population) extends firstquestionselector {
+            /** @var array */
+            private array $rows;
+
+            /**
+             * The population of the test.
+             *
+             * @param array $rows
+             */
+            public function __construct(array $rows) {
+                $this->rows = $rows;
+            }
+
+            /**
+             * The population, as given.
+             *
+             * @return array
+             */
+            protected function get_population(): array {
+                return $this->rows;
+            }
+        };
+        $context = new \ReflectionProperty($selector, 'context');
+        $mean = new \ReflectionMethod($selector, 'get_mean_ability');
+        foreach ([['50', true], ['48', false]] as [$minimum, $isnull]) {
+            $context->setValue($selector, [
+                'contextid' => 1,
+                'catscaleid' => 1,
+                'population_policy' => population_policy::parse($minimum),
+            ]);
+            $result = $mean->invoke($selector);
+            $task = (new updatepersonability_testing())->set_context([
+                'fake_ability_was_calculated' => false,
+                'catscaleid' => 1,
+                'fake_existing_abilities' => $population,
+                'person_ability' => [1 => null],
+                'population_policy' => population_policy::parse($minimum),
+            ]);
+            if ($isnull) {
+                $this->assertNull($result, "minimum $minimum: 48 finite persons");
+                $this->assertSame(0.0, $task->get_initial_ability(), "minimum $minimum: the estimation agrees");
+            } else {
+                $this->assertTrue(is_finite($result), "minimum $minimum: a finite mean");
+                $expected = array_sum(population_policy::finite_abilities($population)) / 48;
+                $this->assertSame($expected, $result);
+                $this->assertSame($expected, $task->get_initial_ability(), "minimum $minimum: the estimation agrees");
+            }
+        }
+    }
+
+    /**
+     * #181 AK02 (re-audit 01.12.2026): no spread - every person has the same ability. The mean is that ability; the
+     * spread of the estimation is 0 and goes to the protection of the trusted region as before (not changed here).
+     */
+    public function test_a_population_without_spread(): void {
+        $this->resetAfterTest();
+        $same = array_map(fn() => (object) ['ability' => 0.7], range(1, 25));
+        $task = (new updatepersonability_testing())->set_context([
+            'fake_ability_was_calculated' => false,
+            'catscaleid' => 1,
+            'fake_existing_abilities' => $same,
+            'person_ability' => [1 => null],
+            'population_policy' => population_policy::parse('25'),
+        ]);
+        $this->assertEqualsWithDelta(0.7, $task->get_initial_ability(), 1e-12);
+        $this->assertEqualsWithDelta(0.0, (new \ReflectionMethod($task, 'calculate_sd_from_past_attempts'))->invoke($task), 1e-12);
+    }
+
+    /**
+     * #181 AK03 (re-audit 01.12.2026): an own ability - from an earlier attempt, a resumed or carried over one - is the
+     * start whatever the policy: off, 1, 50 or 400, and with a population of 400 persons that would give another mean.
+     * Only the start of a person without an own value depends on the policy.
+     */
+    public function test_an_own_ability_does_not_depend_on_the_policy(): void {
+        $this->resetAfterTest();
+        foreach (['0', '1', '50', '400'] as $minimum) {
+            $task = (new updatepersonability_testing())->set_context([
+                'fake_ability_was_calculated' => true,
+                'catscaleid' => 1,
+                'fake_existing_abilities' => self::population(400, 2.0),
+                'person_ability' => [1 => -0.37],
+                'population_policy' => population_policy::parse($minimum),
+            ]);
+            $this->assertSame(-0.37, $task->get_initial_ability(), "minimum $minimum");
         }
     }
 }

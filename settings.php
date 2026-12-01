@@ -123,8 +123,8 @@ if ($hassiteconfig) {
         get_string('time_penalty_threshold_name', 'local_catquiz'),
         get_string('time_penalty_threshold_desc', 'local_catquiz'),
         10,
-        // Issue #182: 0 switches the penalty off.
-        '/^\d+$/'
+        // Issue #182: 0 switches the penalty off; at most 5 digits.
+        \local_catquiz\local\time_penalty_policy::PATTERN
     ));
 
     // Issue #181: the minimum population for a start value and a prior from other persons; 0 switches it off.
@@ -133,7 +133,7 @@ if ($hassiteconfig) {
         get_string('population_minimum_name', 'local_catquiz'),
         get_string('population_minimum_desc', 'local_catquiz'),
         \local_catquiz\local\population_policy::DEFAULT_MINIMUM,
-        '/^\d+$/'
+        \local_catquiz\local\population_policy::PATTERN
     ));
 
     // Issue #14: optional measurement-uncertainty gating for categorical feedback.

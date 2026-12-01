@@ -257,6 +257,43 @@ final class strategyscore_scale_state_test extends advanced_testcase {
     }
 
     /**
+     * Issue #182 AK03 (re-audit 01.12.2026): the four subscale strategies apply the time penalty factor exactly once -
+     * every score with the factor 0.25 is a quarter of the score with the factor 1.0 (the factor when the penalty is
+     * switched off), nothing else of the score changes. Applied twice, it would be a sixteenth.
+     *
+     * @param string $strategy
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('strategies')]
+    public function test_the_time_penalty_factor_is_applied_once(string $strategy): void {
+        $compared = 0;
+        for ($seed = 1; $seed <= 20; $seed++) {
+            $neutral = $this->context($seed);
+            $penalised = $this->context($seed);
+            foreach ($neutral['questions'] as $question) {
+                $question->lasttimeplayedpenaltyfactor = 1.0;
+            }
+            foreach ($penalised['questions'] as $question) {
+                $question->lasttimeplayedpenaltyfactor = 0.25;
+            }
+            self::task($strategy, false)->run($neutral);
+            self::task($strategy, false)->run($penalised);
+            foreach ($neutral['questions'] as $id => $question) {
+                if (!property_exists($question, 'score')) {
+                    continue;
+                }
+                $this->assertEqualsWithDelta(
+                    $question->score * 0.25,
+                    $penalised['questions'][$id]->score,
+                    abs($question->score) * 1e-12,
+                    "seed $seed, question $id"
+                );
+                $compared++;
+            }
+        }
+        $this->assertGreaterThan(100, $compared, 'Scores compared.');
+    }
+
+    /**
      * The information annotated per scale is the one get_fisherinformation() gives (issue #27: parameters and model
      * are read once per item now, not once per item and scale).
      */
