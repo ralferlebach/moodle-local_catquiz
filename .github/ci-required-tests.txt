@@ -48,8 +48,9 @@ cancel_expired_attempts_policy_test::test_a_writer_cannot_change_the_policy_betw
 cancel_expired_attempts_policy_test::test_the_task_leaves_an_attempt_whose_policy_is_being_written  # #178 AK04
 cancel_expired_attempts_policy_test::test_the_lines_of_the_kept_attempts_name_them_and_the_policy_that_decided  # #178 AK05
 history_completion_test::test_the_parameters_of_an_answer_follow_the_reference_of_the_pool  # #157 history_completion::items()
-population_policy_test               # #181 minimum population as a setting (re-audit 30.11.2026 evening)
-time_penalty_policy_test             # #182 time penalty 0 = off
+population_policy_test               # #181 minimum population; finite rule, real selector, limits (re-audit 01.12.2026)
+time_penalty_policy_test             # #182 time penalty 0 = off; formula, limits, applied once (re-audit 01.12.2026)
+strategyscore_scale_state_test       # #182 the four weighted strategies apply the factor once (re-audit 01.12.2026)
 pool_single_flight_test::test_a_change_of_the_items_during_the_load_is_loaded_again  # #180 AK1/2 real change during the load
 pool_single_flight_test::test_a_pool_whose_revision_keeps_changing_fails_after_bounded_loads  # #180 AK2
 pool_single_flight_test::test_a_store_that_fails_to_take_the_pool_publishes_nothing  # #180 AK2/3 store fault

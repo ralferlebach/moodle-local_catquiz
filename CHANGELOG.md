@@ -1,5 +1,39 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026120102, 01.12.2026; Re-Audit vom 01.12.2026)
+
+Re-Audit vom 01.12.2026: #181 und #182 vervollständigt. Der numerische Kern ist unverändert.
+
+- **#181:**
+  - **Endlich-Regel:** Der Auswahlpfad der ersten Frage zählt und mittelt nur gesetzte, numerische und endliche
+    Fähigkeiten (`population_policy::finite_abilities()`), wie die Neuschätzung. Vorher konnten NaN oder INF die
+    Mindestgröße erfüllen und den Mittelwert verderben.
+  - **Grenzen:** höchstens 6 Ziffern (`PATTERN`). Längere Werte gelten als ungültig, im Formular wie in
+    `effective()`.
+  - **Provenienz je Versuch:** Der Kopf des Fortschritts hält unter `policies` die Policies des Versuchs. Eine Änderung
+    während des Versuchs ergibt einen neuen Eintrag ab der Antwortzahl.
+  - **Tests:**
+    - der echte `firstquestionselector` auf Zeilen der Datenbank (49/50/51, 1 mit 0/1, 25 mit 24/25/26, aus);
+    - NaN/INF im Auswahlpfad;
+    - Population ohne Streuung;
+    - eigene Werte unabhängig von der Policy;
+    - Grenzen;
+    - Provenienz.
+- **#182:**
+  - **Grenzen:** höchstens 5 Ziffern.
+  - **Tests:**
+    - die Formel bitgenau wie vorher bei 1/10/30 Tagen und mehreren Abständen;
+    - ein alter Faktor wird neu geschrieben;
+    - genau einmal angewandt in FASTEST, Pilotpfad von BALANCED und den vier gewichteten Strategien (Verhältnis
+      0,25).
+  - Die Analyse der Verbraucher steht in `doc/issue-181-182-einstellungen.md`.
+- **Partner:** `mod_adaptivequiz` 2026120100 (#27 Lebenszyklus, #29 Kosten je Slot). Der Host wird vor dieser Version
+  gepusht.
+- **Offen:**
+  - #181 AK05, der Guard des Labs (eigenes Repo);
+  - E2E CLASSIC/adaptiv;
+  - Goldens vollständiger Auswahlfolgen aller sechs Strategien.
+
 ## 1.2.2 (2026120100, 01.12.2026; Re-Audit vom 30.11.2026 abends)
 
 Re-Audit vom 30.11.2026 abends: #180 §3, #179 Lebensdauer, #157 „unbekannt“, #181, #182. Der numerische Kern ist

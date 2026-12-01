@@ -40,6 +40,12 @@ final class population_policy {
     public const DEFAULT_MINIMUM = 50;
 
     /**
+     * @var string What the setting accepts: an integer of 0 to 999999 (re-audit 01.12.2026: a value beyond what an
+     * integer holds is refused, not saturated). The form and parse() use the same rule.
+     */
+    public const PATTERN = '/^\d{1,6}$/';
+
+    /**
      * The policy in force.
      *
      * @return array ['enabled' => bool, 'threshold' => int (0 when switched off), 'source' => config|default|default-invalid]
@@ -59,7 +65,7 @@ final class population_policy {
             return ['enabled' => true, 'threshold' => self::DEFAULT_MINIMUM, 'source' => 'default'];
         }
         $value = trim((string) $raw);
-        if (!preg_match('/^\d+$/', $value)) {
+        if (!preg_match(self::PATTERN, $value)) {
             return ['enabled' => true, 'threshold' => self::DEFAULT_MINIMUM, 'source' => 'default-invalid'];
         }
         $threshold = (int) $value;
@@ -75,6 +81,25 @@ final class population_policy {
     public static function of_context(?array $context): array {
         $policy = $context['population_policy'] ?? null;
         return is_array($policy) && isset($policy['enabled'], $policy['threshold']) ? $policy : self::effective();
+    }
+
+    /**
+     * The finite abilities of a population, in their order (issue #181 AK02, re-audit 01.12.2026): the one rule for
+     * the first question selector and the estimation of the first ability. A value that is no number, infinite or
+     * NaN does not count as a person of the population - before, the first question selector counted every row the
+     * database gave and took them into its mean.
+     *
+     * @param iterable $personparams rows with ->ability
+     * @return float[]
+     */
+    public static function finite_abilities(iterable $personparams): array {
+        $abilities = [];
+        foreach ($personparams as $pp) {
+            if (isset($pp->ability) && is_numeric($pp->ability) && is_finite((float) $pp->ability)) {
+                $abilities[] = (float) $pp->ability;
+            }
+        }
+        return $abilities;
     }
 
     /**

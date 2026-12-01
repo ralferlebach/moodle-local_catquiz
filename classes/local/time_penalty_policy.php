@@ -35,6 +35,12 @@ final class time_penalty_policy {
     public const DEFAULT_DAYS = 10;
 
     /**
+     * @var string What the setting accepts: 0 to 99999 days (re-audit 01.12.2026) - in seconds at most 8.64e9, far
+     * within an integer of PHP; a longer value is refused, not saturated. The form and parse() use the same rule.
+     */
+    public const PATTERN = '/^\d{1,5}$/';
+
+    /**
      * The policy in force.
      *
      * @return array ['enabled' => bool, 'days' => int, 'seconds' => int, 'source' => config|default|default-invalid]
@@ -54,7 +60,7 @@ final class time_penalty_policy {
         $value = $raw === false || $raw === null ? '' : trim((string) $raw);
         if ($value === '') {
             [$days, $source] = [self::DEFAULT_DAYS, 'default'];
-        } else if (!preg_match('/^\d+$/', $value)) {
+        } else if (!preg_match(self::PATTERN, $value)) {
             [$days, $source] = [self::DEFAULT_DAYS, 'default-invalid'];
         } else {
             $days = (int) $value;

@@ -359,6 +359,16 @@ class progress implements JsonSerializable {
      */
     private array $laterresponses = [];
 
+    /**
+     * Issues #181/#182 AK04 (re-audit 01.12.2026): the policies the attempt was decided by - the minimum population for
+     * the start value and the prior, the time penalty -, each entry with the number of answers from which on it held
+     * and when it was first seen. One entry while the settings stay; a change during the attempt is a new entry. The
+     * values are those population_policy::effective() and time_penalty_policy::effective() gave, nothing computed anew.
+     *
+     * @var array[]
+     */
+    private array $policies = [];
+
     /** @var int Issue #177: how many later responses are stored as events. */
     private int $savedlater = 0;
 
@@ -913,6 +923,7 @@ class progress implements JsonSerializable {
         $instance->lockedscales = property_exists($data, 'lockedscales') ? (array) $data->lockedscales : [];
         $instance->usageid = $data->usageid;
         $instance->session = $data->session ?? null;
+        $instance->policies = json_decode(json_encode($data->policies ?? []), true) ?: [];
         $instance->excludedquestions = $data->excludedquestions ?? [];
         $instance->gaveupquestions = $data->gaveupquestions ?? [];
         $instance->laterresponses = array_map(fn($response) => (array) $response, (array) ($data->laterresponses ?? []));
@@ -1290,6 +1301,10 @@ class progress implements JsonSerializable {
         if ($this->laterresponses) {
             $data['laterresponses'] = $this->laterresponses;
         }
+        // Issues #181/#182: like the later responses, only once there is one.
+        if ($this->policies) {
+            $data['policies'] = $this->policies;
+        }
         return $data;
     }
 
@@ -1550,7 +1565,7 @@ class progress implements JsonSerializable {
                 'debug' => count($this->debugrows),
             ],
             'lastseq' => $this->lastseq,
-        ];
+        ] + ($this->policies ? ['policies' => $this->policies] : []);
     }
 
     /**
@@ -1946,6 +1961,44 @@ class progress implements JsonSerializable {
             $this->standarderrors[$scaleid] = is_numeric($se) ? (float) $se : null;
         }
         return $this;
+    }
+
+    /**
+     * Records the policies a request of the attempt decides by (issues #181/#182 AK04): a new entry when they differ
+     * from the last one, with the number of answers given so far - a change during the attempt is visible, not one
+     * policy for all of it. Only the fields of the policies, no data of a person.
+     *
+     * @param array $population population_policy::effective()
+     * @param array $timepenalty time_penalty_policy::effective()
+     * @return self
+     */
+    public function record_policies(array $population, array $timepenalty): self {
+        $policy = [
+            'population' => [
+                'enabled' => (bool) ($population['enabled'] ?? true),
+                'threshold' => (int) ($population['threshold'] ?? 0),
+                'source' => (string) ($population['source'] ?? ''),
+            ],
+            'timepenalty' => [
+                'enabled' => (bool) ($timepenalty['enabled'] ?? true),
+                'days' => (int) ($timepenalty['days'] ?? 0),
+                'source' => (string) ($timepenalty['source'] ?? ''),
+            ],
+        ];
+        $last = $this->policies ? $this->policies[count($this->policies) - 1]['policy'] : null;
+        if ($last !== $policy) {
+            $this->policies[] = ['fromanswer' => count($this->responses), 'since' => time(), 'policy' => $policy];
+        }
+        return $this;
+    }
+
+    /**
+     * The policies the attempt was decided by, in order (issues #181/#182): see record_policies().
+     *
+     * @return array[]
+     */
+    public function get_policies(): array {
+        return $this->policies;
     }
 
     /**

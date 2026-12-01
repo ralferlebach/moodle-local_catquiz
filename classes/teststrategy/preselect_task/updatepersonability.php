@@ -560,14 +560,9 @@ class updatepersonability extends preselect_task {
         if ($this->pastabilities !== null) {
             return $this->pastabilities;
         }
-        $abilities = [];
-        foreach ($this->get_existing_personparams() as $pp) {
-            if (isset($pp->ability) && is_numeric($pp->ability) && is_finite((float) $pp->ability)) {
-                $abilities[] = (float) $pp->ability;
-            }
-        }
-        $this->pastabilities = $abilities;
-        return $abilities;
+        // Issue #181 AK02: the rule of finite values is the one of the first question selector too.
+        $this->pastabilities = population_policy::finite_abilities($this->get_existing_personparams());
+        return $this->pastabilities;
     }
 
     /**

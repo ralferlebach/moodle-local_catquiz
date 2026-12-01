@@ -276,17 +276,29 @@ class firstquestionselector extends preselect_task {
         if (!$policy['enabled']) {
             return null;
         }
-        $abilities = catquiz::get_person_abilities(
-            $this->context['contextid'],
-            [$this->context['catscaleid']]
-        );
+        // Issue #181 AK02 (re-audit 01.12.2026): only finite abilities count, as in the estimation of the first ability
+        // (updatepersonability) - one rule, population_policy::finite_abilities(). The admissible rows of the database
+        // are unchanged; the mean of finite values is the same sum as before.
+        $abilities = population_policy::finite_abilities($this->get_population());
 
         if (!$abilities || !population_policy::suffices($policy, count($abilities))) {
             return null;
         }
 
-        $meanability = array_sum(array_map(fn ($pp) => floatval($pp->ability), $abilities)) / count($abilities);
+        $meanability = array_sum($abilities) / count($abilities);
         return $meanability;
+    }
+
+    /**
+     * The abilities of the persons of the test in the scale (the admissible rows, catquiz::get_person_abilities()).
+     *
+     * @return array rows with ->ability
+     */
+    protected function get_population(): array {
+        return catquiz::get_person_abilities(
+            $this->context['contextid'],
+            [$this->context['catscaleid']]
+        ) ?: [];
     }
 
     /**

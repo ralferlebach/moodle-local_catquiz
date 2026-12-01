@@ -1468,6 +1468,7 @@ class catquiz_handler {
         }
 
         $catcontext = $attemptcontext ?: catscale::get_context_id($quizsettings->catquiz_catscales);
+        $timepenalty = \local_catquiz\local\time_penalty_policy::effective();
         $initialcontext = [
             'testid' => intval($attemptdata->instance),
             'contextid' => $catcontext,
@@ -1480,7 +1481,8 @@ class catquiz_handler {
             'maximumquestions' => $maxquestions,
             'minimumquestions' => $quizsettings->maxquestionsgroup->catquiz_minquestions,
             // Issue #182: the effective policy - 0 switches the penalty off; unset is 10 days, never 0 by accident.
-            'penalty_threshold' => \local_catquiz\local\time_penalty_policy::effective()['seconds'],
+            'time_penalty_policy' => $timepenalty,
+            'penalty_threshold' => $timepenalty['seconds'],
             // Issue #181: the minimum population for start value and prior, read once for the run.
             'population_policy' => \local_catquiz\local\population_policy::effective(),
             'initial_standarderror' => 1.0,
@@ -1510,7 +1512,7 @@ class catquiz_handler {
             $initialcontext['fake_use_tr_factor'] = $quizsettings->fake_use_tr_factor;
         }
 
-        return $contextcreator->load(
+        $context = $contextcreator->load(
             [
                 'progress',
                 'person_ability',
@@ -1522,6 +1524,12 @@ class catquiz_handler {
             ],
             $initialcontext
         );
+        // Issues #181/#182 AK04 (re-audit 01.12.2026): the policies this request decides by are kept with the attempt -
+        // a change during the attempt becomes a new entry, from the answer on which it held.
+        if (($context['progress'] ?? null) instanceof progress) {
+            $context['progress']->record_policies($initialcontext['population_policy'], $timepenalty);
+        }
+        return $context;
     }
 
     /**

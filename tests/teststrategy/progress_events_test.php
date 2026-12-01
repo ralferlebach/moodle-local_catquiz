@@ -998,4 +998,40 @@ final class progress_events_test extends advanced_testcase {
         $this->assertSame(0, $DB->count_records('local_catquiz_progress_steps', ['catattemptid' => $this->catattemptid]));
         $this->assertFalse($DB->record_exists('local_catquiz_progress', ['attemptid' => $this->catattemptid]));
     }
+
+    /**
+     * Issues #181/#182 AK04 (re-audit 01.12.2026): the policies the attempt was decided by are kept with it - in the head,
+     * after the cache is gone -, one entry while they stay, a new entry from the answer on which a changed setting held.
+     * A progress without a recorded policy keeps its stored structure (no empty key).
+     */
+    public function test_the_policies_of_the_attempt_are_kept_and_a_change_is_a_new_entry(): void {
+        $this->resetAfterTest();
+        $this->attempt(6);
+        $progress = $this->load();
+        $this->assertArrayNotHasKey('policies', $progress->head_data());
+        $this->assertArrayNotHasKey('policies', $progress->jsonSerialize());
+
+        $population = \local_catquiz\local\population_policy::parse(false);
+        $penalty = \local_catquiz\local\time_penalty_policy::parse('0');
+        $progress->record_policies($population, $penalty);
+        $this->answer($progress, 1, true);
+        $progress->record_policies($population, $penalty);
+        $this->answer($progress, 2, false);
+        // The administrator switches the population off during the attempt.
+        $progress->record_policies(\local_catquiz\local\population_policy::parse('0'), $penalty);
+        $this->answer($progress, 3, true);
+        $this->forget();
+
+        $policies = $this->load()->get_policies();
+        $this->assertCount(2, $policies, 'One entry per policy, not per request.');
+        $this->assertSame(0, $policies[0]['fromanswer']);
+        $this->assertSame(
+            ['enabled' => true, 'threshold' => 50, 'source' => 'default'],
+            $policies[0]['policy']['population']
+        );
+        $this->assertSame(['enabled' => false, 'days' => 0, 'source' => 'config'], $policies[0]['policy']['timepenalty']);
+        $this->assertSame(2, $policies[1]['fromanswer'], 'The change held from the third answer on.');
+        $this->assertSame(['enabled' => false, 'threshold' => 0, 'source' => 'config'], $policies[1]['policy']['population']);
+        $this->assertSame($policies[0]['policy']['timepenalty'], $policies[1]['policy']['timepenalty']);
+    }
 }

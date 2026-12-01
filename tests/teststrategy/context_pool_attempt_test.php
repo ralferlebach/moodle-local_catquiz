@@ -484,4 +484,29 @@ final class context_pool_attempt_test extends advanced_testcase {
         $this->assert_played_in($next['played'], $third);
         $this->setUser($USER);
     }
+
+    /**
+     * #181/#182 provenance (re-audit 01.12.2026): the real path of an attempt (fetch_question_id, the select context)
+     * keeps the policies it ran with in its progress; a change of a setting during the attempt is a new entry from the
+     * next answer on, and a request without a change adds none.
+     */
+    public function test_the_attempt_keeps_the_policies_it_ran_with(): void {
+        $this->settings(LOCAL_CATQUIZ_STRATEGY_FASTEST);
+        unset_config('population_minimum', 'local_catquiz');
+        set_config('time_penalty_threshold', 10, 'local_catquiz');
+        $run = $this->play(4, function (int $i): void {
+            if ($i === 1) {
+                set_config('population_minimum', 0, 'local_catquiz');
+            }
+        });
+        $this->resetDebugging();
+
+        $policies = $this->progress($run['attemptid'])->get_policies();
+        $this->assertCount(2, $policies, json_encode($policies));
+        $this->assertSame(0, $policies[0]['fromanswer']);
+        $this->assertSame(['enabled' => true, 'threshold' => 50, 'source' => 'default'], $policies[0]['policy']['population']);
+        $this->assertSame(['enabled' => true, 'days' => 10, 'source' => 'config'], $policies[0]['policy']['timepenalty']);
+        $this->assertSame(2, $policies[1]['fromanswer'], 'The change holds from the third question on.');
+        $this->assertSame(['enabled' => false, 'threshold' => 0, 'source' => 'config'], $policies[1]['policy']['population']);
+    }
 }
