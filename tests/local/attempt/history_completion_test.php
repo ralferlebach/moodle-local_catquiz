@@ -196,14 +196,14 @@ final class history_completion_test extends \advanced_testcase {
      */
     public static function references(): array {
         return [
-            'old pilot before new parameters' => ['oldpilot', 0.7, false],
-            'parameters of another context' => ['context', null, true],
-            'parameters of another item' => ['item', null, true],
-            'parameters of another question' => ['question', null, true],
-            'reference that does not exist' => ['missing', null, true],
-            'a real pilot' => ['pilot', null, true],
-            'other version, parameters of another context' => ['version', null, true],
-            'other version, its own parameters' => ['versionok', 0.4, false],
+            'old pilot before new parameters' => ['oldpilot', 0.7, false, 'productive'],
+            'parameters of another context' => ['context', null, null, 'unknown'],
+            'parameters of another item' => ['item', null, null, 'unknown'],
+            'parameters of another question' => ['question', null, null, 'unknown'],
+            'reference that does not exist' => ['missing', null, null, 'unknown'],
+            'a real pilot' => ['pilot', null, true, 'pilot'],
+            'other version, parameters of another context' => ['version', null, null, 'unknown'],
+            'other version, its own parameters' => ['versionok', 0.4, false, 'productive'],
         ];
     }
 
@@ -211,20 +211,23 @@ final class history_completion_test extends \advanced_testcase {
      * Issue #157 (audit 30.11.2026): the completion of the history reads the parameters of an answer by the contract of
      * the pool - the active parameters of this very item, in its context, for its question -, directly and through
      * another version of the question. A reference that does not resolve shows no parameters, never foreign ones; of two
-     * items of the question in the context, the one with resolving parameters wins over an older pilot. A row stored
-     * with the attempt keeps its numbers.
+     * items of the question in the context, the one with resolving parameters wins over an older pilot. A reference that
+     * does not resolve is 'unknown' - pilot null, not a proven pilot (re-audit 30.11.2026 evening). A row stored with the
+     * attempt keeps its numbers.
      * RED before ("old pilot", "another context/item/question", "other version, another context"): the older pilot won,
      * or the parameters of another item, context or question were shown as the item's.
      *
      * @param string $case
      * @param float|null $difficulty expected
-     * @param bool $pilot expected
+     * @param bool|null $pilot expected
+     * @param string $state expected
      * @dataProvider references
      */
     public function test_the_parameters_of_an_answer_follow_the_reference_of_the_pool(
         string $case,
         ?float $difficulty,
-        bool $pilot
+        ?bool $pilot,
+        string $state
     ): void {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/local/catquiz/lib.php');
@@ -308,5 +311,6 @@ final class history_completion_test extends \advanced_testcase {
             $this->assertEqualsWithDelta($difficulty, $rows[1]['difficulty'], 1e-9, "$case: the parameters of the item.");
         }
         $this->assertSame($pilot, $rows[1]['pilot'], $case);
+        $this->assertSame($state, $rows[1]['paramstate'], $case);
     }
 }

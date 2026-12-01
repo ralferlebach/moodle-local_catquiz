@@ -1479,7 +1479,10 @@ class catquiz_handler {
             'includesubscales' => true,
             'maximumquestions' => $maxquestions,
             'minimumquestions' => $quizsettings->maxquestionsgroup->catquiz_minquestions,
-            'penalty_threshold' => 60 * 60 * 24 * intval(get_config('local_catquiz', 'time_penalty_threshold')),
+            // Issue #182: the effective policy - 0 switches the penalty off; unset is 10 days, never 0 by accident.
+            'penalty_threshold' => \local_catquiz\local\time_penalty_policy::effective()['seconds'],
+            // Issue #181: the minimum population for start value and prior, read once for the run.
+            'population_policy' => \local_catquiz\local\population_policy::effective(),
             'initial_standarderror' => 1.0,
             'pilot_ratio' => $pilotratio ?? 0,
             'pilot_attempts_threshold' => LOCAL_CATQUIZ_THRESHOLD_DEFAULT,

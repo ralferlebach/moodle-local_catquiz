@@ -61,6 +61,9 @@ final class pool_revision {
      */
     public static ?\Closure $beforecreate = null;
 
+    /** @var int Seconds to wait for the lock of the tokens (issue #180). */
+    public static int $locktimeout = 10;
+
     /**
      * The revision of the pools of a scale in a CAT context.
      *
@@ -87,16 +90,25 @@ final class pool_revision {
      * Before, every request that found a token missing wrote one of its own: requests that started together each
      * computed another key, and the last writer of each token won, so a pool could be built under a mix of tokens
      * nobody asked for, and each request built its own pool. Under the lock the tokens are read again and only those
-     * still missing are written: whoever comes after reads them. The lock is the innermost one (catscale's pool lock
-     * may be held when it is taken). Without the lock in time, the tokens are written as before - a pool too many,
-     * no wrong pool: a key always names the tokens it was built for.
+     * still missing are written: whoever comes after reads them; a token a writer set meanwhile (bump(), under the same
+     * lock) is never overwritten. The lock is the innermost one (catscale's pool lock may be held when it is taken).
+     * Without the lock in time the tokens are read once more; if one is still missing, the request fails with
+     * locktimeout - nothing is written without the lock (re-audit 30.11.2026 evening: before, it was).
      *
      * @param string[] $keys
      * @return array key => token
+     * @throws \moodle_exception locktimeout
      */
     private static function create_missing(array $keys): array {
         $cache = self::cache();
-        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', 10);
+        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', self::$locktimeout);
+        if (!$lock) {
+            $tokens = $cache->get_many($keys);
+            if (in_array(false, $tokens, true) || count($tokens) < count($keys)) {
+                throw new \moodle_exception('locktimeout', 'local_catquiz');
+            }
+            return $tokens;
+        }
         try {
             $tokens = $cache->get_many($keys);
             $missing = [];
@@ -111,9 +123,7 @@ final class pool_revision {
             }
             return $tokens;
         } finally {
-            if ($lock) {
-                $lock->release();
-            }
+            $lock->release();
         }
     }
 
@@ -278,7 +288,9 @@ final class pool_revision {
     }
 
     /**
-     * New tokens for the keys.
+     * New tokens for the keys - under the lock of the tokens (issue #180), so that create_missing() never writes over
+     * them. Without the lock in time they are written anyway: a change must never be lost, and a token too many costs
+     * a pool load, never a wrong pool.
      *
      * @param string[] $keys
      */
@@ -287,8 +299,16 @@ final class pool_revision {
         foreach (array_unique($keys) as $key) {
             $tokens[$key] = self::new_token();
         }
-        if ($tokens) {
+        if (!$tokens) {
+            return;
+        }
+        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', self::$locktimeout);
+        try {
             self::cache()->set_many($tokens);
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
         }
     }
 

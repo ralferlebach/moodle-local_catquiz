@@ -732,6 +732,9 @@ $string['pilotratio_help'] = 'Anteil von noch zu pilotierender Fragen an der Ges
 $string['pleasecheckorcancel'] = 'Bitte bestätigen oder abbrechen';
 $string['pleasechoose'] = 'bitte auswählen';
 $string['pluginname'] = 'Adaptive Quiz - Advanced CAT Module';
+$string['poolunstable'] = 'Der Itempool hat sich während des Ladens mehrfach geändert. Bitte versuchen Sie es erneut.';
+$string['population_minimum_desc'] = 'Ohne eigene Fähigkeit beginnt eine Person beim Mittelwert der Fähigkeiten der Personen des Tests in der Skala, mit deren Streuung als Prior – sofern es mindestens so viele sind. Weniger: Startwert 0, Streuung 1. 0 schaltet das ab: Startwert und Prior kommen nie aus anderen Personen. Standard: 50.';
+$string['population_minimum_name'] = 'Mindestgröße der Population für Startwert und Prior';
 $string['previewquestion'] = 'Fragen Vorschau';
 $string['privacy:abilities'] = 'Fähigkeitsschätzungen außerhalb eines Versuchs';
 $string['privacy:attempt'] = 'Versuch {$a}';
@@ -1070,7 +1073,7 @@ $string['time_penalty_threshold_desc'] = 'Eine Frage, die durch einen User in
     verringerter Wahrscheinlichkeit erneut gestellt. Die Wahrscheinlichkeit ist
     abhängig vom der Dauer zwischen dem früheren und dem aktuellen Versuch. Je
     höher die eingestellte Dauer, desto länger ist dieser Schutz vor wiederholt
-    gestellten Fragen wirksam.';
+    gestellten Fragen wirksam. 0 schaltet die Pönale ab: Jede Frage hat den Faktor 1,0.';
 $string['time_penalty_threshold_name'] = 'Wiederholungsverzögerung in Tagen';
 $string['timemodified'] = 'Zuletzt geändert';
 $string['timeoutabortnoresult'] = 'Test wird sofort beendet und nicht abschließend bewertet';

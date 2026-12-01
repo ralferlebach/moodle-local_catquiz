@@ -308,8 +308,8 @@ class graphicalsummary extends feedbackgenerator {
     /**
      * Whether each row of the quiz history is a pilot item.
      *
-     * Rows stored since 2026-10-14 carry the flag; for older rows the played pilot items of the
-     * progress tell.
+     * Rows stored since 2026-10-14 carry the flag; for older rows, and for rows of the question usage whose parameters
+     * do not resolve (flag null, #157), the played pilot items of the progress tell.
      *
      * @param array $rows
      * @return bool[] By row index.
@@ -318,7 +318,8 @@ class graphicalsummary extends feedbackgenerator {
         $pilotids = null;
         $flags = [];
         foreach ($rows as $index => $row) {
-            if (array_key_exists('pilot', $row)) {
+            // Issue #157: a row whose parameters do not resolve says null - unknown; the played pilot items decide.
+            if (array_key_exists('pilot', $row) && $row['pilot'] !== null) {
                 $flags[$index] = (bool) $row['pilot'];
                 continue;
             }

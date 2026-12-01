@@ -34,6 +34,7 @@ use local_catquiz\event\numeric_fallback_applied;
 use local_catquiz\local\monitoring\numeric_notice;
 use local_catquiz\local\model\model_item_param_list;
 use local_catquiz\local\model\model_raschmodel;
+use local_catquiz\local\population_policy;
 use local_catquiz\local\model\model_responses;
 use local_catquiz\local\result;
 use local_catquiz\local\result\personparam_repository;
@@ -54,10 +55,11 @@ class updatepersonability extends preselect_task {
      *
      * If we have at least that many abilities, we can use them to calculate a mean.
      * Otherwise, we fallback to a default ability of 0.
+     * Since issue #181 the setting decides (population_policy); this is its default.
      *
      * @var int
      */
-    const NUM_ESTIMATION_THRESHOLD = 50;
+    const NUM_ESTIMATION_THRESHOLD = population_policy::DEFAULT_MINIMUM;
 
     /** @var array CAT attempt ids by host attempt and component, looked up once (issue #164). */
     private array $catattemptids = [];
@@ -460,7 +462,7 @@ class updatepersonability extends preselect_task {
             return $this->context['person_ability'][$this->context['catscaleid']];
         }
 
-        // If we already have more than 50 abilities for this test, get the mean from there.
+        // If the test has enough abilities (population_policy, issue #181; 50 by default), the mean of them.
         // A mean of exactly 0.0 is a mean too.
         if (($mean = $this->calculate_mean_from_past_attempts()) !== null) {
             $this->meanability = $mean;
@@ -532,8 +534,14 @@ class updatepersonability extends preselect_task {
      * @return ?float
      */
     private function calculate_mean_from_past_attempts() {
+        // Issue #181: the minimum population is a setting (population_policy); 0 switches it off - the population is
+        // not read, the mean falls back (0) as below the minimum.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            return null;
+        }
         $existingabilities = $this->get_finite_past_abilities();
-        if (count($existingabilities) < self::NUM_ESTIMATION_THRESHOLD) {
+        if (!population_policy::suffices($policy, count($existingabilities))) {
             return null;
         }
 
@@ -567,10 +575,15 @@ class updatepersonability extends preselect_task {
      * @return ?float
      */
     private function calculate_sd_from_past_attempts() {
+        // Issue #181: switched off - the default spread, the population is not read.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            return 1.0;
+        }
         $existingabilities = $this->get_finite_past_abilities();
 
         // Too few - or, after leaving out what is not a number, none at all: the default spread.
-        if (count($existingabilities) < self::NUM_ESTIMATION_THRESHOLD) {
+        if (!population_policy::suffices($policy, count($existingabilities))) {
             return 1.0;
         }
 
