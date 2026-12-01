@@ -307,27 +307,41 @@ final class pool_revision_test extends advanced_testcase {
     }
 
     /**
-     * The store keeps the current pool and at most the one before, however often the pool changes (AK6: memory). The
-     * one before stays for a request still reading it (#179); the ones before that are dropped.
+     * The store keeps the pools of replaced revisions by a contract of lifetime and a budget (#179, re-audit 30.11.2026
+     * evening): within catscale::$revisiongrace after it was replaced a pool stays, at most catscale::$maxoldrevisions
+     * of them (the oldest go first), and after the grace they go with the next change (AK6: memory). RED before: the
+     * pool two revisions back went at once, whatever its age - a reader of it could find it gone.
      */
-    public function test_the_store_keeps_the_current_pool_only(): void {
+    public function test_the_store_keeps_replaced_pools_by_lifetime_and_budget(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $this->build();
         $cache = cache::make('local_catquiz', 'runtimepool');
         $scale = new catscale($this->scales['R1']);
-        $keys = [];
-        for ($i = 0; $i < 10; $i++) {
+        catscale::$now = 1000000;
+        try {
+            $keys = [];
+            for ($i = 0; $i < 10; $i++) {
+                $scale->get_testitems($this->contexts['C1'], true);
+                $keys[] = catscale::pool_key($this->contexts['C1'], true, $this->scales['R1'], []);
+                pool_revision::params_changed($this->contexts['C1'], [$this->scales['R1']]);
+            }
+            $this->assertCount(10, array_unique($keys), 'Ten revisions, ten keys.');
+            $this->assertFalse($cache->get($keys[0]), 'Nine replaced within the grace: the oldest goes (budget of 8).');
+            foreach (array_slice($keys, 1, 9, true) as $i => $key) {
+                $this->assertNotFalse($cache->get($key), "The pool of revision $i stays within the grace.");
+            }
+            catscale::$now += catscale::$revisiongrace + 1;
             $scale->get_testitems($this->contexts['C1'], true);
-            $keys[] = catscale::pool_key($this->contexts['C1'], true, $this->scales['R1'], []);
-            pool_revision::params_changed($this->contexts['C1'], [$this->scales['R1']]);
+            $current = catscale::pool_key($this->contexts['C1'], true, $this->scales['R1'], []);
+            foreach (array_slice($keys, 0, 9, true) as $i => $key) {
+                $this->assertFalse($cache->get($key), "Revision $i: replaced longer than the grace ago, dropped.");
+            }
+            $this->assertNotFalse($cache->get($keys[9]), 'Replaced just now: stays.');
+            $this->assertNotFalse($cache->get($current));
+        } finally {
+            catscale::$now = null;
         }
-        $this->assertCount(10, array_unique($keys), 'Ten revisions, ten keys.');
-        foreach (array_slice($keys, 0, 8) as $i => $key) {
-            $this->assertFalse($cache->get($key), "The pool of revision $i was dropped when the one after the next was built.");
-        }
-        $this->assertNotFalse($cache->get($keys[8]), 'The pool before the current one is kept (#179).');
-        $this->assertNotFalse($cache->get($keys[9]));
     }
 
     /**

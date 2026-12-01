@@ -90,10 +90,7 @@ final class pool_single_flight_test extends advanced_testcase {
             }
             sort($this->questionids[$s]);
         }
-        catscale::$beforeload = null;
-        catscale::$beforeread = null;
-        catscale::$poolstats = [];
-        catscale::$poollocktimeout = 60;
+        $this->reset_seams();
         cache::make('local_catquiz', 'runtimepool')->purge();
         pool_revision::cache()->purge();
     }
@@ -102,11 +99,24 @@ final class pool_single_flight_test extends advanced_testcase {
      * Resets the seams.
      */
     protected function tearDown(): void {
-        catscale::$beforeload = null;
-        catscale::$beforeread = null;
-        catscale::$poollocktimeout = 60;
-        pool_revision::$beforecreate = null;
+        $this->reset_seams();
         parent::tearDown();
+    }
+
+    /**
+     * The seams and settings of the loader as in production.
+     */
+    private function reset_seams(): void {
+        catscale::$beforeload = null;
+        catscale::$afterload = null;
+        catscale::$beforeread = null;
+        catscale::$publish = null;
+        catscale::$now = null;
+        catscale::$poolstats = [];
+        catscale::$poollocktimeout = 60;
+        catscale::$poolloadattempts = 3;
+        pool_revision::$beforecreate = null;
+        pool_revision::$locktimeout = 10;
     }
 
     /**
@@ -121,6 +131,24 @@ final class pool_single_flight_test extends advanced_testcase {
         $ids = array_map('intval', array_keys($pool));
         sort($ids);
         return ['ids' => $ids, 'stats' => catscale::$poolstats];
+    }
+
+    /**
+     * The work of a process: the pool of a scale with the difficulty of each question, and what the loader did.
+     *
+     * @param int $scale
+     * @return array
+     */
+    private function read_pool_rows(int $scale): array {
+        catscale::$poolstats = [];
+        $pool = (new catscale($this->scaleids[$scale]))->get_testitems($this->contextid, false);
+        $ids = array_map('intval', array_keys($pool));
+        sort($ids);
+        return [
+            'ids' => $ids,
+            'difficulty' => array_map(fn($row) => $row->difficulty ?? null, $pool),
+            'stats' => catscale::$poolstats,
+        ];
     }
 
     /**
@@ -350,23 +378,42 @@ final class pool_single_flight_test extends advanced_testcase {
     }
 
     /**
-     * #180 AK2: the revision changes while the pool is loaded. The loader does not publish it - it may hold rows of
-     * before and after the change - and returns it to its request, which asked before the change. The second request
-     * computed its key before the change too and waits for the lock meanwhile; under the lock it computes the key of
-     * the new revision and builds that pool. The order, by barriers: the first request is loading, the second computes
-     * its key, the revision changes, the first finishes. RED before: the loader wrote its pool under the key of the
-     * revision before, and the second request read that old pool under the lock.
+     * #180 AK1/AK2 (re-audit 30.11.2026 evening): the items change while the pool is loaded - after the query, before the
+     * revision is compared: a parameter gets another difficulty, an item is set inactive, as the writers of the plugin do
+     * it, with their new revision. The loader neither publishes nor returns that pool - its rows are of before the change
+     * -, it loads again under the key of now and publishes the pool of after the change. The second request computed its
+     * key before the change and waited for the lock; under the lock it reads the new pool. The order, by barriers.
+     * RED before: the loader returned the pool of before the change to its request (not published).
      */
-    public function test_a_revision_changed_during_the_load_is_not_published(): void {
-        $answers = $this->at_the_same_time(2, function (int $i) {
+    public function test_a_change_of_the_items_during_the_load_is_loaded_again(): void {
+        global $DB;
+        $changed = $this->questionids[0][0];
+        $inactive = $this->questionids[0][1];
+        $answers = $this->at_the_same_time(2, function (int $i) use ($changed, $inactive) {
+            global $DB;
             if ($i === 0) {
-                catscale::$beforeload = function (array $stat) {
+                catscale::$afterload = function (array $stat) use ($changed, $inactive) {
+                    global $DB;
+                    if (!$this->first('changed')) {
+                        return;
+                    }
                     file_put_contents($this->barriers() . '/old-key', $stat['revision']);
                     $this->signal('loading');
                     $this->wait_for('second-has-key');
-                    pool_revision::scale_changed($this->scaleids[0]);
+                    $item = $DB->get_record('local_catquiz_items', ['componentid' => $changed, 'catscaleid' => $this->scaleids[0]]);
+                    $paramid = $DB->insert_record('local_catquiz_itemparams', (object) [
+                        'itemid' => $item->id, 'componentid' => $changed, 'componentname' => 'question',
+                        'contextid' => $this->contextid, 'model' => 'rasch', 'difficulty' => 1.75,
+                        'status' => LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY,
+                        'usable' => 1, 'timecreated' => time(), 'timemodified' => time(),
+                    ]);
+                    $DB->set_field('local_catquiz_items', 'activeparamid', $paramid, ['id' => $item->id]);
+                    $DB->set_field('local_catquiz_items', 'status', LOCAL_CATQUIZ_TESTITEM_STATUS_INACTIVE, [
+                        'componentid' => $inactive, 'catscaleid' => $this->scaleids[0],
+                    ]);
+                    pool_revision::params_changed($this->contextid, [$this->scaleids[0]]);
                 };
-                return $this->read_pool(0);
+                return $this->read_pool_rows(0);
             }
             $this->wait_for('loading');
             catscale::$beforeread = function (string $key) {
@@ -374,22 +421,82 @@ final class pool_single_flight_test extends advanced_testcase {
                 file_put_contents($this->barriers() . '/second-key', substr(sha1($key), 0, 12));
                 $this->signal('second-has-key');
             };
-            return $this->read_pool(0);
+            return $this->read_pool_rows(0);
         });
         $stats = $this->stats_of($answers);
-        self::artifact('revision-during-load', $stats);
+        self::artifact('items-changed-during-load', $stats);
         $old = file_get_contents($this->barriers() . '/old-key');
         $this->assertSame($old, file_get_contents($this->barriers() . '/second-key'), 'Both asked for the revision before.');
-        $this->assertSame($this->questionids[0], $answers[0]['ok']['ids']);
-        $this->assertSame($this->questionids[0], $answers[1]['ok']['ids']);
+        $expected = array_values(array_diff($this->questionids[0], [$inactive]));
+        foreach ($answers as $i => $answer) {
+            $this->assertSame($expected, $answer['ok']['ids'], "Process $i: the pool of after the change, no inactive item.");
+            $this->assertEqualsWithDelta(1.75, (float) $answer['ok']['difficulty'][$changed], 1e-9, "Process $i: new parameter.");
+        }
         $loader = $answers[0]['ok']['stats'][0];
-        $this->assertFalse($loader['published'], 'Not published: ' . json_encode($stats));
-        $this->assertSame('revision changed during the load: not published', $loader['outcome']);
+        $this->assertSame(2, $loader['loads'], 'Loaded again after the change: ' . json_encode($stats));
+        $this->assertTrue($loader['published']);
+        $this->assertSame('built and published', $loader['outcome']);
+        $this->assertNotSame($old, $loader['revision'], 'Published for the revision of after the change.');
         $next = $answers[1]['ok']['stats'][0];
-        $this->assertSame('miss', $next['recheck'], 'Under the lock: the pool of the new revision is not there yet.');
-        $this->assertTrue($next['published'], 'The pool of the new revision: ' . json_encode($stats));
-        $this->assertNotSame($old, $next['revision']);
-        $this->assertNotFalse($this->stored(0), 'The pool of the revision of now.');
+        $this->assertSame(0, $next['loads'], 'The second request reads the new pool under the lock.');
+        $this->assertSame('hit', $next['recheck']);
+        $stored = $this->stored(0);
+        $this->assertNotFalse($stored);
+        $this->assertEqualsWithDelta(1.75, (float) $stored[$changed]->difficulty, 1e-9);
+        $this->assertArrayNotHasKey($inactive, $stored);
+    }
+
+    /**
+     * #180 AK2 (re-audit 30.11.2026 evening): the revision changes during every load. After poolloadattempts loads the
+     * request fails with poolunstable - a technical error, no regular stop, no pool of mixed revisions -, and nothing
+     * is published. RED before: the first pool loaded was returned.
+     */
+    public function test_a_pool_whose_revision_keeps_changing_fails_after_bounded_loads(): void {
+        catscale::$afterload = fn() => pool_revision::scale_changed($this->scaleids[0]);
+        catscale::$poolstats = [];
+        try {
+            (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
+            $this->fail('poolunstable expected');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('poolunstable', $e->errorcode);
+        }
+        $stat = catscale::$poolstats[0];
+        $this->assertSame(3, $stat['loads']);
+        $this->assertFalse($stat['published']);
+        $this->assertSame('revision kept changing', $stat['outcome']);
+        catscale::$afterload = null;
+        $this->assertFalse($this->stored(0), 'Nothing published.');
+    }
+
+    /**
+     * #180 AK2/AK3 (re-audit 30.11.2026 evening): the store fails to take the pool - it answers false, or it throws. The
+     * request gets its pool (it is of one revision), nothing counts as published, the record of the revisions stays
+     * untouched; the next request loads again and publishes. RED before: published was set whatever set() answered,
+     * and the record of the revisions was written for a pool that was not there.
+     *
+     * @param string $fault
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith(['false'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['exception'])]
+    public function test_a_store_that_fails_to_take_the_pool_publishes_nothing(string $fault): void {
+        catscale::$publish = fn() => $fault === 'false' ? false : throw new \coding_exception('store down');
+        catscale::$poolstats = [];
+        $pool = (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
+        $ids = array_map('intval', array_keys($pool));
+        sort($ids);
+        $this->assertSame($this->questionids[0], $ids, 'The request has its pool.');
+        $stat = catscale::$poolstats[0];
+        $this->assertFalse($stat['published'], json_encode($stat));
+        $this->assertStringStartsWith('write failed: ', $stat['outcome']);
+        $this->assertFalse($this->stored(0), 'Not in the store.');
+        catscale::$publish = null;
+        catscale::$poolstats = [];
+        (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
+        $stat = catscale::$poolstats[0];
+        $this->assertSame('cold', $stat['reason'], 'No record of a revision was written for the pool that was not there.');
+        $this->assertSame(1, $stat['loads']);
+        $this->assertTrue($stat['published']);
+        $this->assertNotFalse($this->stored(0));
     }
 
     /**
@@ -421,14 +528,104 @@ final class pool_single_flight_test extends advanced_testcase {
     }
 
     /**
-     * #179 DoD1, #180 AK2: a reader that computed the key of a revision reads that pool while another process changes
-     * the pool - once (the pool before stays) and twice (it is dropped: the reader misses it and gets the pool of now,
-     * without a warning and without wrong rows).
+     * #180 AK2/AK3 (re-audit 30.11.2026 evening): a request waits for the lock in vain while the revision changes and
+     * the pool of the new revision lands in the store. After the timeout it reads the pool of now - computed again, not
+     * the key of before its wait. RED before: it read the key of before, missed, and failed with locktimeout.
+     */
+    public function test_after_a_lock_timeout_the_pool_of_now_is_read(): void {
+        $answers = $this->at_the_same_time(2, function (int $i) {
+            if ($i === 0) {
+                catscale::$beforeload = function () {
+                    if (!$this->first('holder')) {
+                        return;
+                    }
+                    $this->signal('holding');
+                    $this->wait_for('waiting');
+                    // The revision changes, and the pool of the new one lands in the store (built here, under the lock
+                    // this process holds already - the locks of the site are re-entrant in one connection).
+                    pool_revision::scale_changed($this->scaleids[0]);
+                    (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
+                    $this->signal('new-pool-stored');
+                    $this->wait_for('gave-up');
+                };
+                return $this->read_pool(0);
+            }
+            $this->wait_for('holding');
+            catscale::$poollocktimeout = 2;
+            catscale::$beforeread = function () {
+                catscale::$beforeread = null;
+                $this->signal('waiting');
+            };
+            catscale::$poolstats = [];
+            try {
+                $pool = (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
+                $ids = array_map('intval', array_keys($pool));
+                sort($ids);
+                $stored = is_file($this->barriers() . '/new-pool-stored');
+                return ['ids' => $ids, 'stats' => catscale::$poolstats, 'stored' => $stored];
+            } finally {
+                $this->signal('gave-up');
+            }
+        });
+        $this->assertArrayNotHasKey('error', $answers[1], $answers[1]['error'] ?? '');
+        $this->assertTrue($answers[1]['ok']['stored'], 'The pool of the new revision was in the store before the timeout.');
+        $this->assertSame($this->questionids[0], $answers[1]['ok']['ids'], 'The pool of now, read after the timeout.');
+        $this->assertSame('read after lock timeout', $answers[1]['ok']['stats'][0]['outcome']);
+        $this->assertSame(0, $answers[1]['ok']['stats'][0]['loads']);
+    }
+
+    /**
+     * #180 AK1/AK2 (re-audit 30.11.2026 evening): the tokens of the revisions are missing (after a purge), and another
+     * process holds the lock of the tokens. A request that cannot take it in time writes nothing and fails with
+     * locktimeout; the holder then changes the revision of a scale, as a writer does. That token is not written over:
+     * the next request creates only the tokens still missing. RED before: the request wrote its own tokens without the
+     * lock.
+     */
+    public function test_missing_tokens_are_not_written_without_their_lock(): void {
+        $root = 'r' . $this->scaleids[0];
+        $answers = $this->at_the_same_time(2, function (int $i) {
+            if ($i === 0) {
+                $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', 10);
+                $this->signal('holding');
+                $this->wait_for('tried');
+                pool_revision::scale_changed($this->scaleids[0]);
+                $lock->release();
+                return pool_revision::cache()->get('r' . $this->scaleids[0]);
+            }
+            $this->wait_for('holding');
+            pool_revision::$locktimeout = 1;
+            try {
+                pool_revision::of($this->contextid, $this->scaleids[0]);
+                $result = 'no failure';
+            } catch (\moodle_exception $e) {
+                $result = $e->errorcode;
+            }
+            $tokens = pool_revision::cache()->get_many(['g', 'c' . $this->contextid]);
+            $this->signal('tried');
+            return [$result, $tokens];
+        });
+        $this->assertArrayNotHasKey('error', $answers[0], $answers[0]['error'] ?? '');
+        $this->assertArrayNotHasKey('error', $answers[1], $answers[1]['error'] ?? '');
+        [$result, $tokens] = $answers[1]['ok'];
+        $this->assertSame('locktimeout', $result);
+        $this->assertSame(['g' => false, 'c' . $this->contextid => false], $tokens, 'Nothing written without the lock.');
+        $bumped = $answers[0]['ok'];
+        $this->assertIsString($bumped);
+        $revision = pool_revision::of($this->contextid, $this->scaleids[0]);
+        $this->assertStringContainsString($bumped, $revision, 'The token of the writer stays.');
+        $this->assertSame($bumped, pool_revision::cache()->get($root));
+    }
+
+    /**
+     * #179 DoD1 (re-audit 30.11.2026 evening): a reader that computed the key of a revision reads that pool while
+     * another process changes the pool once or three times and builds each new pool. The pool of the reader is still
+     * there: a replaced pool stays catscale::$revisiongrace seconds, whatever the number of changes. Two real
+     * processes, the order by barriers. RED before: after two changes the pool was gone, the reader missed it.
      *
      * @param int $changes
      */
     #[\PHPUnit\Framework\Attributes\TestWith([1])]
-    #[\PHPUnit\Framework\Attributes\TestWith([2])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3])]
     public function test_a_reader_of_an_old_revision_while_a_writer_changes_the_pool(int $changes): void {
         $this->at_the_same_time(1, fn(int $i) => $this->read_pool(0));
         $answers = $this->at_the_same_time(2, function (int $i) use ($changes) {
@@ -454,15 +651,8 @@ final class pool_single_flight_test extends advanced_testcase {
         $readerkey = file_get_contents($this->barriers() . '/reader-key');
         $stats = $answers[0]['ok']['stats'];
         self::artifact("reader-writer-$changes", ['reader' => $stats]);
-        if ($changes === 1) {
-            $this->assertSame([], $stats, 'The pool before stays: the reader reads it, no miss.');
-            $this->assertNotFalse($this->stored(0, $readerkey));
-        } else {
-            $this->assertFalse($this->stored(0, $readerkey), 'Two revisions back: dropped.');
-            $this->assertCount(1, $stats, 'The reader missed it: ' . json_encode($stats));
-            $this->assertSame('hit', $stats[0]['recheck'], 'And read the pool of now under the lock.');
-            $this->assertSame(0, $stats[0]['loads']);
-        }
+        $this->assertSame([], $stats, 'The pool of the reader is still there: no miss, no load.');
+        $this->assertNotFalse($this->stored(0, $readerkey));
     }
 
     /**

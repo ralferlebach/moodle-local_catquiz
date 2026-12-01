@@ -27,6 +27,7 @@ namespace local_catquiz\teststrategy\preselect_task;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\local\model\model_item_param_list;
+use local_catquiz\local\population_policy;
 use local_catquiz\local\result;
 use local_catquiz\local\status;
 use local_catquiz\teststrategy\preselect_task;
@@ -42,9 +43,10 @@ use moodle_exception;
  */
 class firstquestionselector extends preselect_task {
     /**
+     * The minimum population before issue #181; the setting decides now (population_policy), this is its default.
      * @var int
      */
-    const MINIMUM_PARAMS_FOR_ESTIMATE = 50;
+    const MINIMUM_PARAMS_FOR_ESTIMATE = population_policy::DEFAULT_MINIMUM;
 
     /**
      * @var int
@@ -268,12 +270,18 @@ class firstquestionselector extends preselect_task {
      * If there are not enough abilities for a good estimate, returns null
      */
     protected function get_mean_ability() {
+        // Issue #181: the minimum population is a setting (population_policy); 0 switches it off - then the population
+        // is not read at all.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            return null;
+        }
         $abilities = catquiz::get_person_abilities(
             $this->context['contextid'],
             [$this->context['catscaleid']]
         );
 
-        if (!$abilities || count($abilities) < self::MINIMUM_PARAMS_FOR_ESTIMATE) {
+        if (!$abilities || !population_policy::suffices($policy, count($abilities))) {
             return null;
         }
 

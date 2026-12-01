@@ -284,7 +284,7 @@ class history_completion {
         // question in the context, the one whose parameters resolve, then the lower id - as the pool chooses
         // (catscale::one_row_per_question()). RED before: the older item without parameters (a pilot) won over the
         // newer one with them, and a broken reference showed foreign parameters.
-        $select = "SELECT %s AS questionid, %s AS itemversion, i.id AS itemid, i.catscaleid, p.id AS paramid,
+        $select = "SELECT %s AS questionid, %s AS itemversion, i.id AS itemid, i.catscaleid, i.activeparamid, p.id AS paramid,
                           p.difficulty, p.status, p.usable, s.name AS scalename
                      FROM {local_catquiz_items} i
                 LEFT JOIN {local_catquiz_itemparams} p
@@ -360,13 +360,31 @@ class history_completion {
         require_once($CFG->dirroot . '/local/catquiz/lib.php');
         $productive = $item && $item->difficulty !== null && is_numeric($item->difficulty)
             && (int) $item->status >= LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY && (int) $item->usable === 1;
+        // Issue #157 (re-audit 30.11.2026 evening): what the parameters say, and only that.
+        // - productive: the item's own active parameters, productive;
+        // - pilot: the item has no active parameters, or they are not productive - it is piloted today;
+        // - unknown: the item points to parameters that do not resolve (another item, context or question, or none);
+        // whether the question was a pilot then is not known from them - 'pilot' is null, not true; the chart takes
+        // the played pilot items of the progress instead (graphicalsummary::pilot_flags());
+        // - noitem: the question has no item in the context (as before: a pilot).
+        // Nothing is computed anew, no stored row is changed.
+        if (!$item) {
+            $state = 'noitem';
+        } else if ($productive) {
+            $state = 'productive';
+        } else if ($item->activeparamid !== null && $item->paramid === null) {
+            $state = 'unknown';
+        } else {
+            $state = 'pilot';
+        }
         $scaleid = $item ? (int) $item->catscaleid : 0;
         return [
             'id' => $answer['questionid'],
             'questionname' => $answer['idnumber'] !== '' ? $answer['idnumber'] : $answer['name'],
             'questiontitle' => $answer['name'],
             'lastresponse' => round($answer['fraction'], 2),
-            'pilot' => !$productive,
+            'pilot' => $state === 'unknown' ? null : !$productive,
+            'paramstate' => $state,
             'slot' => $answer['slot'],
             'questionattemptid' => $answer['questionattemptid'],
             'responsesummary' => $answer['responsesummary'],

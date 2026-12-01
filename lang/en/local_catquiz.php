@@ -713,6 +713,9 @@ $string['pilotratio_help'] = 'Proportion of questions still to be piloted in the
 $string['pleasecheckorcancel'] = 'Please confirm or cancel';
 $string['pleasechoose'] = 'please choose';
 $string['pluginname'] = 'Adaptive Quiz - Advanced CAT Module';
+$string['poolunstable'] = 'The item pool changed several times while it was being loaded. Please try again.';
+$string['population_minimum_desc'] = 'Without an ability of their own, a person starts at the mean ability of the persons of the test in the scale, with their spread as prior - if there are at least this many. Fewer: start value 0, spread 1. 0 switches this off: the start value and the prior never come from other persons. Default: 50.';
+$string['population_minimum_name'] = 'Minimum population for start value and prior';
 $string['previewquestion'] = 'Preview question';
 $string['privacy:abilities'] = 'Ability estimates outside an attempt';
 $string['privacy:attempt'] = 'Attempt {$a}';
@@ -1051,7 +1054,7 @@ $string['time_penalty_threshold_desc'] = 'A question that has already been
     answered by a user in a previous test attempt is only asked again with a
     reduced probability. The probability depends on the duration between the
     previous and the current attempt. The longer the given recurrence delay,
-    the longer this protection against repeated questions is effective.';
+    the longer this protection against repeated questions is effective. 0 switches the penalty off: every question has the factor 1.0.';
 $string['time_penalty_threshold_name'] = 'Recurrence delay in days';
 $string['timemodified'] = 'Time modified';
 $string['timeoutabortnoresult'] = 'Test aborted without result.';

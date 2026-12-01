@@ -294,12 +294,14 @@ final class runtime_pool_test extends advanced_testcase {
     }
 
     /**
-     * #179 (audit 28.11.2026): a request that computed the key of the pool before a change may still be reading that
-     * pool when another request builds the next one. The interleaving of the two, step by step on the store of the
-     * test (the file store of Moodle in the CI): the reader finds the file of its pool (the first step of
-     * cachestore_file::get()), the writer builds the pool of the new revision, the reader opens the file (the second
-     * step). RED before: the writer had deleted it in between - on Moodle 4.5 the warning of fopen() that failed the
-     * CI (run 46070366143), on 5.x a miss. The pool two revisions back is dropped: the store stays bounded.
+     * #179 (audit 28.11.2026; re-audit 30.11.2026 evening): a request that computed the key of the pool before a change
+     * may still be reading that pool when other requests build the next ones. A model test of exactly the moment inside
+     * cachestore_file::get(), step by step on the store of the test (the file store of Moodle in the CI): the reader
+     * finds the file of its pool (the check of the file), the writers change the pool three times and build each new
+     * pool, the reader opens the file it found. It is still there: a replaced pool stays catscale::$revisiongrace
+     * seconds, whatever the number of changes. After the grace it goes with the next change: the store stays bounded.
+     * RED before: the pool two revisions back went at once - between the two steps; on Moodle 4.5 the warning of fopen()
+     * that failed the CI (run 46070366143), on 5.x a miss. A model of the moment, not the race of the core reproduced.
      */
     public function test_a_reader_of_the_pool_before_a_change_still_reads_it(): void {
         $poolcache = cache::make('local_catquiz', 'runtimepool');
@@ -309,28 +311,39 @@ final class runtime_pool_test extends advanced_testcase {
             $parsed = (new \ReflectionMethod($poolcache, 'parse_key'))->invoke($poolcache, $key);
             return (new \ReflectionMethod($store, 'file_path_for_key'))->invoke($store, $parsed);
         };
+        catscale::$now = 2000000;
+        try {
+            $this->pool();
+            $before = $this->key();
+            // The reader: the first step of get() - the file of its pool exists.
+            $this->assertFileExists($file($before));
+            // The writers: three changes, and each time the next request builds the pool of the new revision.
+            $keys = [];
+            for ($i = 0; $i < 3; $i++) {
+                pool_revision::scale_changed($this->scaleid);
+                $this->pool();
+                $keys[] = $this->key();
+            }
+            $this->assertCount(4, array_unique(array_merge([$before], $keys)));
+            // The reader: the second step of get() - it opens the file it found.
+            $handle = @fopen($file($before), 'rb');
+            $this->assertNotFalse($handle, 'The pool the reader found is still there when it opens it.');
+            fclose($handle);
+            $this->assertNotFalse($poolcache->get($before));
 
-        $this->pool();
-        $before = $this->key();
-        // The reader: step 1 of get() - the file of its pool exists.
-        $this->assertFileExists($file($before));
-        // The writer: the pool changes, and the next request builds the pool of the new revision.
-        pool_revision::scale_changed($this->scaleid);
-        $this->assertNotSame($before, $this->key());
-        $this->pool();
-        $after = $this->key();
-        // The reader: step 2 of get() - it opens the file it found.
-        $this->assertFileExists($file($before), 'The pool the reader found is still there when it opens it.');
-        $this->assertNotFalse($poolcache->get($before));
-        $this->assertNotFalse($poolcache->get($after));
-
-        // One more change: the pool two revisions back is dropped, the one before the current stays.
-        pool_revision::scale_changed($this->scaleid);
-        $this->pool();
-        $this->assertFileDoesNotExist($file($before));
-        $this->assertFalse($poolcache->get($before));
-        $this->assertNotFalse($poolcache->get($after));
-        $this->assertNotFalse($poolcache->get($this->key()));
+            // After the grace, the next change drops every pool replaced before it; the one replaced now stays.
+            catscale::$now += catscale::$revisiongrace + 1;
+            pool_revision::scale_changed($this->scaleid);
+            $this->pool();
+            $this->assertFileDoesNotExist($file($before));
+            $this->assertFalse($poolcache->get($before));
+            $this->assertFalse($poolcache->get($keys[0]));
+            $this->assertFalse($poolcache->get($keys[1]));
+            $this->assertNotFalse($poolcache->get($keys[2]));
+            $this->assertNotFalse($poolcache->get($this->key()));
+        } finally {
+            catscale::$now = null;
+        }
     }
 
     /**

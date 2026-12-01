@@ -123,7 +123,17 @@ if ($hassiteconfig) {
         get_string('time_penalty_threshold_name', 'local_catquiz'),
         get_string('time_penalty_threshold_desc', 'local_catquiz'),
         10,
-        '/^[1-9]\d*$/'
+        // Issue #182: 0 switches the penalty off.
+        '/^\d+$/'
+    ));
+
+    // Issue #181: the minimum population for a start value and a prior from other persons; 0 switches it off.
+    $settings->add(new admin_setting_configtext(
+        'local_catquiz/population_minimum',
+        get_string('population_minimum_name', 'local_catquiz'),
+        get_string('population_minimum_desc', 'local_catquiz'),
+        \local_catquiz\local\population_policy::DEFAULT_MINIMUM,
+        '/^\d+$/'
     ));
 
     // Issue #14: optional measurement-uncertainty gating for categorical feedback.

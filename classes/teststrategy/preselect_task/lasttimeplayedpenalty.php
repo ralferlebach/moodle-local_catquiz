@@ -81,6 +81,10 @@ final class lasttimeplayedpenalty extends preselect_task {
      * @return float
      */
     public function get_penalty_factor(stdClass $question, int $currenttime, float $penaltytimerange): float {
+        // Issue #182: switched off (0) - exactly 1.0, before the history of the person is read; no division by zero.
+        if ($penaltytimerange <= 0) {
+            return 1.0;
+        }
         $lastplayed = $question->userlastattempttime;
         $timedifference = ($lastplayed - $currenttime);
 

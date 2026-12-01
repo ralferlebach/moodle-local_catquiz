@@ -1,5 +1,31 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120101, 01.12.2026; Re-Audit vom 30.11.2026 abends)
+
+Re-Audit vom 30.11.2026 abends: #180 §3, #179 Lebensdauer, #157 „unbekannt“, #181, #182. Der numerische Kern ist
+unverändert.
+
+- **#180:**
+  - Ändert sich die Revision während des Ladens, wird der Pool nicht mehr zurückgegeben. Er wird unter dem Schlüssel
+    von jetzt neu geladen, höchstens 3-mal, sonst kommt `poolunstable`.
+  - Nach einem Sperr-Timeout gilt der Schlüssel von jetzt.
+  - Der Rückgabewert von `set()` zählt: Veröffentlichung und Eintrag der Revision nur bei Erfolg, auch bei Ausnahmen
+    des Stores.
+  - Fehlende Revisions-Token werden ohne ihre Sperre nicht geschrieben (`locktimeout`). Schreiber nehmen dieselbe
+    Sperre.
+  - Zeilen der Abfrage (`queryrows`) und Fehler der Lock-Factory stehen in den Zählern.
+  - 5 neue Tests, davon 3 mit echten Prozessen.
+- **#179:** Ersetzte Pools werden nach Lebensdauer aufbewahrt: 60 s nach der Ersetzung, höchstens 8 je Pool. Bisher
+  galt „zwei Revisionen“. Dazu ein Modelltest des Moments zwischen `file_exists()` und `fopen()`, ein Prozess-Test mit
+  drei Änderungen und ein Test von Budget und Ablauf.
+- **#157:** Ein Verweis, der nicht auflöst, ergibt im Verlauf `paramstate = unknown` und `pilot = null`, nicht mehr
+  Pilot. Das Diagramm nimmt dann die gespielten Pilotfragen des Fortschritts.
+- **#181:** Neue Einstellung `population_minimum`: Standard 50, 0 schaltet ab. API `population_policy::effective()`;
+  die Policy des Laufs steht im Kontext. `doc/issue-181-182-einstellungen.md` (neu).
+- **#182:** `time_penalty_threshold` 0 ist erlaubt und ergibt den Faktor genau 1,0, ohne die Historie zu lesen. Nicht
+  gesetzt sind es 10 Tage (vorher eine Division durch null). API `time_penalty_policy::effective()`.
+- Neue Sprachstrings: `poolunstable`, `population_minimum_name`, `population_minimum_desc`. Kein Schemawechsel.
+
 ## 1.3.2 (2026113001, 30.11.2026)
 
 Nacharbeit zum Nacharbeitsauftrag vom 30.11.2026: P0 #180, #179, #178 AK04/AK05, #157. Der numerische Kern ist
