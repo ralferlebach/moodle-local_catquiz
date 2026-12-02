@@ -1,0 +1,310 @@
+{
+ "classes/catquiz.php::catquiz::create_items_in_new_context": {
+  "class": "context-copy",
+  "ref": "Administrative copy of items and parameters into a new context; writes the new context only."
+ },
+ "classes/catquiz.php::catquiz::get_item": {
+  "class": "by-id",
+  "ref": "Read of one item with the conditions of the caller."
+ },
+ "classes/catquiz.php::catquiz::get_item_param": {
+  "class": "by-id",
+  "ref": "Read by parameter id."
+ },
+ "classes/catquiz.php::catquiz::get_item_with_params": {
+  "class": "context",
+  "ref": "Item with parameters of one model in a given context (contextid of the parameters)."
+ },
+ "classes/catquiz.php::catquiz::get_itemparams": {
+  "class": "context",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_the_standard_error_reads_the_active_parameters_only"
+ },
+ "classes/catquiz.php::catquiz::get_itemparams_for": {
+  "class": "by-id",
+  "ref": "Read with the conditions of the caller."
+ },
+ "classes/catquiz.php::catquiz::get_number_of_questions_per_scale": {
+  "class": "admin",
+  "ref": "Overview of the scales (output/catscales): assignments over all contexts; no parameters, no pool."
+ },
+ "classes/catquiz.php::catquiz::get_params_from_old_context": {
+  "class": "context-copy",
+  "ref": "Reads the parameters of the context to copy from."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_item_params": {
+  "class": "context",
+  "ref": "Detail view of one item: componentid and contextid of the view."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_max_status_for_item": {
+  "class": "context",
+  "ref": "Detail view of one item: componentid and contextid of the view."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_model_input": {
+  "class": "calibration",
+  "ref": "Answers of the time window of the context; the join with the items repeats a step per item, model_responses::db_to_modelinput() keeps one answer per attempt and question. An item of the scale in another context adds the answers of this window: open decision (calibration input), not changed."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_new_responses": {
+  "class": "fixed",
+  "ref": "tests/data/resultset_keying_test.php::test_new_responses_count_each_step_once"
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_number_of_assigned_questions": {
+  "class": "admin",
+  "ref": "Dashboard count of the subscriptions of a user; no item parameters, no pool."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_number_of_questions_in_scale": {
+  "class": "admin",
+  "ref": "Count of the assignments of a scale over all contexts for the scale manager; no parameters, no pool."
+ },
+ "classes/catquiz.php::catquiz::get_sql_for_questions_answered_per_person": {
+  "class": "calibration",
+  "ref": "Statistics of the answers of the time window of the context, per person; no parameters."
+ },
+ "classes/catquiz.php::catquiz::get_unusable_item_counts_per_scale": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_the_count_of_unusable_items_reads_the_reference_of_the_pool"
+ },
+ "classes/catquiz.php::catquiz::pool_columns": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_the_item_of_the_context_with_its_parameters"
+ },
+ "classes/catquiz.php::catquiz::return_sql_for_addcatscalequestions": {
+  "class": "admin",
+  "ref": "Manager list of questions not yet assigned to a scale (NOT EXISTS on the scale); question bank, no parameters, no pool."
+ },
+ "classes/catquiz.php::catquiz::return_sql_for_catscalequestions": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_a_broken_reference_is_reported_not_piloted"
+ },
+ "classes/catquiz.php::catquiz::return_sql_for_catscalequestions_count": {
+  "class": "pool",
+  "ref": "tests/data/resultset_keying_test.php::test_question_in_two_sibling_scales"
+ },
+ "classes/catquiz.php::catquiz::save_item_param": {
+  "class": "by-id",
+  "ref": "Insert of one parameter row."
+ },
+ "classes/catquiz.php::catquiz::set_active_itemparam": {
+  "class": "by-id",
+  "ref": "Write by item id; the parameter must belong to the item (coding_exception otherwise)."
+ },
+ "classes/catquiz.php::catquiz::update_item": {
+  "class": "by-id",
+  "ref": "Update of one item by id."
+ },
+ "classes/catquiz.php::catquiz::update_item_param": {
+  "class": "by-id",
+  "ref": "Update of one parameter row by id."
+ },
+ "classes/catquiz_handler.php::catquiz_handler::is_ready_for_attempt": {
+  "class": "fixed",
+  "ref": "tests/catquiz_ready_for_attempt_test.php::test_an_item_in_another_context_is_not_enough"
+ },
+ "classes/catscale.php::catscale::add_or_update_testitem_to_scale": {
+  "class": "by-id",
+  "ref": "Assignment of a question to a scale in the context given by the caller."
+ },
+ "classes/catscale.php::catscale::duplicate_items_for_scale_with_new_contextid": {
+  "class": "context-copy",
+  "ref": "Copy of the items of the old context into the new one."
+ },
+ "classes/catscale.php::catscale::duplicate_testitemparams_for_scale_with_new_contextid": {
+  "class": "context-copy",
+  "ref": "Copy of the parameters of the old context (item and parameter in the same context) into the new one."
+ },
+ "classes/catscale.php::catscale::is_assigned_to_parent_scale": {
+  "class": "assignment",
+  "ref": "Rule of the assignment (no question in a scale and its ancestor), over all contexts; scale structure, not the pool. Open decision whether the rule is per context."
+ },
+ "classes/catscale.php::catscale::is_assigned_to_subscale": {
+  "class": "assignment",
+  "ref": "Rule of the assignment (no question in a scale and its subscale), over all contexts; scale structure, not the pool. Open decision whether the rule is per context."
+ },
+ "classes/catscale.php::catscale::remove_testitem_from_scale": {
+  "class": "by-id",
+  "ref": "Removal of an assignment with the conditions of the caller."
+ },
+ "classes/catscale.php::catscale::return_catscaleids_and_links_for_testitemitem": {
+  "class": "admin",
+  "ref": "Scales of a question over all contexts; no caller in the plugin (kept for API compatibility)."
+ },
+ "classes/event/testitem_deleted.php::testitem_deleted::init": {
+  "class": "event",
+  "ref": "Names the table of the event object only."
+ },
+ "classes/event/testitemactivitystatus_updated.php::testitemactivitystatus_updated::init": {
+  "class": "event",
+  "ref": "Names the table of the event object only."
+ },
+ "classes/event/testiteminscale_added.php::testiteminscale_added::init": {
+  "class": "event",
+  "ref": "Names the table of the event object only."
+ },
+ "classes/event/testiteminscale_updated.php::testiteminscale_updated::init": {
+  "class": "event",
+  "ref": "Names the table of the event object only."
+ },
+ "classes/event/testitemstatus_updated.php::testitemstatus_updated::init": {
+  "class": "event",
+  "ref": "Names the table of the event object only."
+ },
+ "classes/form/item_model_override_selector.php::item_model_override_selector::definition_after_data": {
+  "class": "by-id",
+  "ref": "Form of one item: marks its active parameter."
+ },
+ "classes/form/item_model_override_selector.php::item_model_override_selector::set_data_for_dynamic_submission": {
+  "class": "by-id",
+  "ref": "Form of one item: its active parameter."
+ },
+ "classes/form/item_model_override_selector.php::item_model_override_selector::update_item_activeparam": {
+  "class": "by-id",
+  "ref": "Form of one item: sets its active parameter to one of its own."
+ },
+ "classes/local/attempt/history_completion.php::history_completion::items": {
+  "class": "pool",
+  "ref": "tests/local/attempt/history_completion_test.php::test_the_parameters_of_an_answer_follow_the_reference_of_the_pool"
+ },
+ "classes/local/attempt/history_completion.php::history_completion::row_from_usage": {
+  "class": "pool",
+  "ref": "tests/local/attempt/history_completion_test.php::test_the_parameters_of_an_answer_follow_the_reference_of_the_pool"
+ },
+ "classes/local/attempt/progress_steps_maintenance.php::progress_steps_maintenance::check_events": {
+  "class": "progress",
+  "ref": "Checks that the parameter ids an attempt recorded still exist; read-only."
+ },
+ "classes/local/attempt/progress_steps_maintenance.php::progress_steps_maintenance::old_format": {
+  "class": "progress",
+  "ref": "Converts a progress of the old format with the parameter ids it recorded; no new choice of parameters."
+ },
+ "classes/local/integrity/attempt_pool_audit.php::attempt_pool_audit::report": {
+  "class": "integrity",
+  "ref": "Read-only audit of finished attempts against the pool reference (CLI audit_context_pool_attempts)."
+ },
+ "classes/local/integrity/category_fraction_check.php::category_fraction_check::check": {
+  "class": "integrity",
+  "ref": "Read-only check, optional context filter."
+ },
+ "classes/local/integrity/item_param_integrity.php::item_param_integrity::check": {
+  "class": "integrity",
+  "ref": "Finds references that do not resolve; parameters unfiltered on purpose."
+ },
+ "classes/local/integrity/item_param_integrity.php::item_param_integrity::kind": {
+  "class": "integrity",
+  "ref": "Kind of a reference that does not resolve; parameters unfiltered on purpose."
+ },
+ "classes/local/model/model_item_param_list.php::model_item_param_list::load_from_db_by_questionid": {
+  "class": "context",
+  "ref": "Parameters of a question in a given context, optional item; lowest item first (#104 H3)."
+ },
+ "classes/local/model/model_item_param_list.php::model_item_param_list::save_or_update_testitem_in_db": {
+  "class": "context",
+  "ref": "Import of one parameter row into the context of the import."
+ },
+ "classes/local/model/model_item_param_list.php::model_item_param_list::save_to_db": {
+  "class": "context",
+  "ref": "Calibration result of a context: items and parameters of that context."
+ },
+ "classes/local/model/model_item_param_list.php::model_item_param_list::update_in_scale": {
+  "class": "context",
+  "ref": "Import: the item of the question and scale in the context of the import."
+ },
+ "classes/local/operator/operator_checks.php::operator_checks::bp04": {
+  "class": "integrity",
+  "ref": "Read-only operator check BP-04, grouped by context."
+ },
+ "classes/local/pool_revision.php::pool_revision::params_of_items_changed": {
+  "class": "pool",
+  "ref": "tests/local/pool_revision_test.php (revision of the scales of changed items; scales of every context on purpose - a new revision is safe)"
+ },
+ "classes/local/pool_revision.php::pool_revision::questions_changed": {
+  "class": "pool",
+  "ref": "tests/local/pool_revision_test.php (revision of the scales of changed questions; every context on purpose)"
+ },
+ "classes/local/statistics/statistics_diagnosis.php::statistics_diagnosis::testinfo_stages": {
+  "class": "integrity",
+  "ref": "Diagnosis: pool of the context; \"oldrows\" lists items of earlier contexts on purpose, read-only."
+ },
+ "classes/observer.php::local_catquiz_observer::question_bank_changed": {
+  "class": "by-id",
+  "ref": "Finds the items of changed questions in every context to bump their pool revisions."
+ },
+ "classes/observer.php::local_catquiz_observer::question_deleted": {
+  "class": "by-id",
+  "ref": "A deleted question loses its items in every context."
+ },
+ "classes/table/catscalequestions_table.php::catscalequestions_table::action_togglestatus": {
+  "class": "by-id",
+  "ref": "Status of one assignment (question, scale) from the manager table."
+ },
+ "classes/testenvironment.php::testenvironment::get_num_items_for_test": {
+  "class": "fixed",
+  "ref": "tests/testenvironment_num_items_test.php::test_the_items_of_the_context_of_the_test"
+ },
+ "classes/teststrategy/preselect_task/filterbytestinfo.php::filterbytestinfo::played_items": {
+  "class": "progress",
+  "ref": "Parameters of a played question by the id the attempt recorded when the question was handed out."
+ },
+ "classes/teststrategy/progress.php::progress::replay_events": {
+  "class": "progress",
+  "ref": "Replays the parameter id recorded with the event."
+ },
+ "classes/teststrategy/progress.php::progress::response_row": {
+  "class": "progress",
+  "ref": "Records the parameter id of the answered question (from the pool)."
+ },
+ "classes/teststrategy/progress.php::progress::shown_entry": {
+  "class": "progress",
+  "ref": "Records the active parameter id of the question handed out (from the pool)."
+ },
+ "cli/benchmark_attempts.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/explain_hotqueries.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/explain_seed.php::catquiz_explain_seed": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/loadtest_seed.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/loadtest_seed.php::{closure}": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/measure_pool_invalidation.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/measure_pool_sql.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement of the query of the runtime pool (campaign D, #180); counts the items of the measured context."
+ },
+ "cli/measure_runtime_pool.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/reproduce_issue_64.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "cli/simulate_progress_writes.php::local_catquiz_sim_question": {
+  "class": "cli",
+  "ref": "Measurement, seed or reproduction script of the development; not run by the plugin."
+ },
+ "db/upgrade.php::local_catquiz_upgrade_backfill_usable": {
+  "class": "upgrade",
+  "ref": "One-time upgrade step on stored data; no pool read at runtime."
+ },
+ "db/upgrade.php::xmldb_local_catquiz_upgrade": {
+  "class": "upgrade",
+  "ref": "One-time upgrade step on stored data; no pool read at runtime."
+ },
+ "db/upgradelib.php::local_catquiz_upgrade_assign_itemparam_items": {
+  "class": "upgrade",
+  "ref": "One-time upgrade step on stored data; no pool read at runtime."
+ }
+}

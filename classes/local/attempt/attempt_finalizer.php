@@ -137,6 +137,8 @@ final class attempt_finalizer {
             $catattempt->status = LOCAL_CATQUIZ_ATTEMPT_ABORTED;
         }
         $catattempt->timemodified = time();
+        // Issues #181/#182 AK04: the policies the attempt ran with go into its result, which outlives the working state.
+        attempt_policies::persist($catattempt);
         $DB->update_record('local_catquiz_attempts', $catattempt);
 
         // Issue #7 + #9: validate the attempt result centrally and persist one

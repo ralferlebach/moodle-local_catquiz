@@ -1,0 +1,647 @@
+{
+    "custom scale feedback as fallback": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": true,
+                "primary": true,
+                "valid": true,
+                "reasons": []
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 1,
+                "isprimary": 1,
+                "source": "current",
+                "status": ""
+            }
+        }
+    },
+    "empty projection": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            }
+        }
+    },
+    "legacy scalar entries": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            }
+        }
+    },
+    "lowest skill gap, 13 questions": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": true,
+                "primary": true,
+                "valid": true,
+                "reasons": []
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 1,
+                "isprimary": 1,
+                "source": "current",
+                "status": ""
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            }
+        }
+    },
+    "only hidden scales shown": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "hidden",
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "hidden,not_primary"
+            }
+        }
+    },
+    "primary scale excluded": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "measured": true,
+                "statisticallyvalid": false,
+                "reportable": true,
+                "primary": true,
+                "valid": false,
+                "reasons": [
+                    "se_max"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 13,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "12": {
+                "ability": -0.44,
+                "se": 0.55,
+                "n": 5,
+                "isvalid": 0,
+                "isprimary": 1,
+                "source": "current",
+                "status": "se_max"
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            }
+        }
+    },
+    "relevant subscales, 17 questions": {
+        "scales": {
+            "10": {
+                "score": 0.37,
+                "se": 0.31,
+                "n": 17,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            },
+            "11": {
+                "score": 0.21,
+                "se": 0.42,
+                "n": 9,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": true,
+                "primary": true,
+                "valid": true,
+                "reasons": []
+            },
+            "12": {
+                "score": -0.44,
+                "se": 0.55,
+                "n": 0,
+                "measured": false,
+                "statisticallyvalid": true,
+                "reportable": false,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_measured_in_current_attempt",
+                    "not_primary"
+                ]
+            },
+            "13": {
+                "score": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "measured": true,
+                "statisticallyvalid": true,
+                "reportable": true,
+                "primary": false,
+                "valid": false,
+                "reasons": [
+                    "not_primary"
+                ]
+            }
+        },
+        "rows": {
+            "10": {
+                "ability": 0.37,
+                "se": 0.31,
+                "n": 17,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            },
+            "11": {
+                "ability": 0.21,
+                "se": 0.42,
+                "n": 9,
+                "isvalid": 1,
+                "isprimary": 1,
+                "source": "current",
+                "status": ""
+            },
+            "13": {
+                "ability": 0.93,
+                "se": 0.58,
+                "n": 8,
+                "isvalid": 0,
+                "isprimary": 0,
+                "source": "current",
+                "status": "not_primary"
+            }
+        }
+    }
+}

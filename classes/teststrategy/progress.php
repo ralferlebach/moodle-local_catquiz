@@ -369,6 +369,12 @@ class progress implements JsonSerializable {
      */
     private array $policies = [];
 
+    /** @var int Issue #177 budget: entries of $policies dropped beyond POLICY_ENTRIES (the oldest after the first). */
+    private int $policiesdropped = 0;
+
+    /** @var int Issue #177 budget: at most this many entries of policies in the working state. */
+    public const POLICY_ENTRIES = 16;
+
     /** @var int Issue #177: how many later responses are stored as events. */
     private int $savedlater = 0;
 
@@ -924,6 +930,7 @@ class progress implements JsonSerializable {
         $instance->usageid = $data->usageid;
         $instance->session = $data->session ?? null;
         $instance->policies = json_decode(json_encode($data->policies ?? []), true) ?: [];
+        $instance->policiesdropped = (int) ($data->policiesdropped ?? 0);
         $instance->excludedquestions = $data->excludedquestions ?? [];
         $instance->gaveupquestions = $data->gaveupquestions ?? [];
         $instance->laterresponses = array_map(fn($response) => (array) $response, (array) ($data->laterresponses ?? []));
@@ -1305,6 +1312,9 @@ class progress implements JsonSerializable {
         if ($this->policies) {
             $data['policies'] = $this->policies;
         }
+        if ($this->policiesdropped) {
+            $data['policiesdropped'] = $this->policiesdropped;
+        }
         return $data;
     }
 
@@ -1565,7 +1575,8 @@ class progress implements JsonSerializable {
                 'debug' => count($this->debugrows),
             ],
             'lastseq' => $this->lastseq,
-        ] + ($this->policies ? ['policies' => $this->policies] : []);
+        ] + ($this->policies ? ['policies' => $this->policies] : [])
+          + ($this->policiesdropped ? ['policiesdropped' => $this->policiesdropped] : []);
     }
 
     /**
@@ -1988,6 +1999,11 @@ class progress implements JsonSerializable {
         $last = $this->policies ? $this->policies[count($this->policies) - 1]['policy'] : null;
         if ($last !== $policy) {
             $this->policies[] = ['fromanswer' => count($this->responses), 'since' => time(), 'policy' => $policy];
+            // Issue #177 budget: the first entry and the latest ones stay; what is dropped in between is counted.
+            while (count($this->policies) > self::POLICY_ENTRIES) {
+                array_splice($this->policies, 1, 1);
+                $this->policiesdropped++;
+            }
         }
         return $this;
     }
@@ -1999,6 +2015,15 @@ class progress implements JsonSerializable {
      */
     public function get_policies(): array {
         return $this->policies;
+    }
+
+    /**
+     * How many entries of the policies were dropped for the budget (issue #177): see record_policies().
+     *
+     * @return int
+     */
+    public function get_policies_dropped(): int {
+        return $this->policiesdropped;
     }
 
     /**

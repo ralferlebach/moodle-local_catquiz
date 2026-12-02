@@ -323,6 +323,12 @@ class graphicalsummary extends feedbackgenerator {
                 $flags[$index] = (bool) $row['pilot'];
                 continue;
             }
+            // Issue #159 (re-audit 01.12.2026 evening): after the retention the progress is rebuilt from the stored
+            // history - it knows no more than the row. Then the status stays unknown (null), never "no pilot".
+            if ($this->get_progress()->is_historical()) {
+                $flags[$index] = null;
+                continue;
+            }
             if ($pilotids === null) {
                 $pilotids = array_map('intval', array_keys($this->get_progress()->get_played_pilot_questions()));
             }
@@ -430,7 +436,7 @@ class graphicalsummary extends feedbackgenerator {
      *
      * @param array $data The feedback data
      * @param bool $viewquestion Adds links and modal to display questions.
-     * @param bool[] $pilots Whether each row is a pilot item, by row index.
+     * @param array $pilots Whether each row is a pilot item, by row index: true, false, or null for not known (#159).
      * @param bool $showpilots Whether pilot items are shown (teachers).
      * @return ?string If all required data are present, the rendered HTML table.
      */
@@ -507,6 +513,8 @@ class graphicalsummary extends feedbackgenerator {
         $number = 0;
         foreach ($data as $index => $values) {
             $ispilot = !empty($pilots[$index]);
+            // Issue #159: whether it was a pilot question is not known (null) - shown as such, not counted.
+            $unknown = array_key_exists($index, $pilots) && $pilots[$index] === null;
             if ($ispilot && !$showpilots) {
                 continue;
             }
@@ -606,9 +614,19 @@ class graphicalsummary extends feedbackgenerator {
             $questioncell = $viewquestion
                 ? html_writer::tag('span', $questionhtml, ['class' => 'clickable'] + $dataattributes)
                 : $questionhtml;
-            $numbercell = new html_table_cell($ispilot
-                ? html_writer::tag('span', get_string('feedback_table_pilot', 'local_catquiz'), ['class' => 'visually-hidden'])
-                : (string) ++$number);
+            if ($ispilot) {
+                $numbercell = new html_table_cell(
+                    html_writer::tag('span', get_string('feedback_table_pilot', 'local_catquiz'), ['class' => 'visually-hidden'])
+                );
+            } else if ($unknown) {
+                $unknowntext = get_string('feedback_table_pilotunknown', 'local_catquiz');
+                $numbercell = new html_table_cell(
+                    html_writer::tag('span', '?', ['aria-hidden' => 'true', 'title' => $unknowntext])
+                    . html_writer::tag('span', $unknowntext, ['class' => 'visually-hidden catquiz-pilot-unknown'])
+                );
+            } else {
+                $numbercell = new html_table_cell((string) ++$number);
+            }
             // Rows of the older format carry the ability as personability (issue #152).
             $ability = $values['personability_after'] ?? $values['personability'] ?? null;
             // A row completed for the display (issue #159): the ability after the answer was not stored.

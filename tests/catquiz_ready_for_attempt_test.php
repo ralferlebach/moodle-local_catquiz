@@ -98,4 +98,25 @@ final class catquiz_ready_for_attempt_test extends advanced_testcase {
 
         $this->assertTrue(catquiz_handler::is_ready_for_attempt('mod_adaptivequiz', 41003));
     }
+
+    /**
+     * An item of the scale in another context is not enough: the attempt takes its items from the context of its
+     * scale (issue #157, audit of the call sites, 01.12.2026).
+     */
+    public function test_an_item_in_another_context_is_not_enough(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $root = $this->scale();
+        $this->test_settings(41004, $root);
+        $item = [
+            'componentid' => 1, 'componentname' => 'question', 'catscaleid' => $root,
+            'contextid' => 99999, 'status' => 0, 'timecreated' => time(), 'timemodified' => time(),
+        ];
+        $DB->insert_record('local_catquiz_items', (object) $item);
+        $this->assertFalse(catquiz_handler::is_ready_for_attempt('mod_adaptivequiz', 41004), 'Only another context.');
+
+        $DB->insert_record('local_catquiz_items', (object) (['contextid' => 1, 'componentid' => 2] + $item));
+        $this->assertTrue(catquiz_handler::is_ready_for_attempt('mod_adaptivequiz', 41004), 'The context of the scale.');
+    }
 }

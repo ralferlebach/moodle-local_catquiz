@@ -57,3 +57,17 @@ pool_single_flight_test::test_a_store_that_fails_to_take_the_pool_publishes_noth
 pool_single_flight_test::test_after_a_lock_timeout_the_pool_of_now_is_read  # #180 AK2/3
 pool_single_flight_test::test_missing_tokens_are_not_written_without_their_lock  # #180 AK1/2
 pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget  # #179 lifetime contract
+context_pool_attempt_test::test_the_attempt_keeps_the_policies_it_ran_with  # #181/#182 AK04 provenance, real path
+attempt_policies_test                # #181/#182 AK04 durable provenance, budget, unknown
+catscale_stats_generation_test       # adapter #13 start compensation
+pool_revision_test::test_a_change_is_never_lost_to_a_creation_holding_the_lock  # #180 bump after a lock timeout
+cold_warm_selection_test::test_policy_goldens  # #181 DoD01, #182 DoD02 goldens of seven strategies x seven variants
+cancel_expired_attempts_race_test    # #178 AK04/DoD02 task vs last POST/resume/reset, real chain
+call_site_audit_test                 # #157 static audit: every call site classified (re-audit 01.12.2026)
+testenvironment_num_items_test       # #157 items of the context of the test
+resultset_keying_test::test_new_responses_count_each_step_once  # #157 each answer step once
+pool_revision_test::test_a_faulty_record_of_the_revisions_breaks_nothing  # #179 faults of the metadata
+pool_revision_test::test_a_scope_keeps_its_budget_in_bytes  # #179 budget of a scope in bytes
+standard_error_trace_test            # #163 DoD3 golden of the standard error per step, history path
+global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON
+catquiz_ready_for_attempt_test::test_an_item_in_another_context_is_not_enough  # #157 readiness in the context of the scale

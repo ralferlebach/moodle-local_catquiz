@@ -1,4 +1,4 @@
-# #179 – Cache-Einträge und gleichzeitige Leser (Stand 30.11.2026 abends)
+# #179 – Cache-Einträge und gleichzeitige Leser (Stand 02.12.2026)
 
 Gilt für beide Linien.
 
@@ -47,3 +47,94 @@ Zahntests: je Linie 2 (alte Löschung zurück; Schranke entfernt), alle rot.
 - Der Purge durch Ereignisse im Kern (§2) bleibt offen.
 - Andere geteilte Stores als den Datei-Cache (Redis, Memcached) gibt es in dieser Umgebung nicht.
 - DoD3: Budget für Abfragen, Cache und Speicher unter Last; braucht den A/B-Lauf von #180.
+
+## 4. Nachtrag 02.12.2026 (Re-Audit 01.12. abends)
+
+### 4.1 Unterstützte Stores und ihr Verhalten
+
+Statisch gelesen im Kern von 4.5.16 und 5.1. Gilt für die Anwendungs-Caches `runtimepool` und `runtimepoolrevision`.
+
+| Store | get() bei gleichzeitigem Löschen | purge() | Bewertung |
+|---|---|---|---|
+| Datei (`cachestore_file`), Standard | 4.5: `file_exists()` → `fopen()` ohne `@` → mögliche Warnung; 5.x: `@fopen()` → Fehltreffer | löscht die Dateien der Definition; mit `asyncpurge` legt er ein neues Verzeichnis an, die alten Dateien entfernt später ein Adhoc-Task | einziger Store mit Restrisiko; Mitigation unten |
+| Redis (`cachestore_redis`) | atomar: Treffer oder Fehltreffer | löscht den Hash der Definition | kein Fall von §1 |
+| APCu (`cachestore_apcu`) | atomar; aber nur je Server | je Server | Mehrere Webserver sehen getrennte Pools; die Sperren laufen über den Lock-Factory der Site. Für geteilte Pools nicht empfohlen. |
+| Static (`cachestore_static`) | nur der eigene Request | – | kein geteilter Store |
+| Memcached | in 4.5/5.x nicht mehr im Kern | – | nicht unterstützt |
+
+**Betreiber-Mitigation für 4.5 mit Datei-Store:** die Store-Instanz mit `asyncpurge` betreiben. Ein Purge löscht dann
+keine Datei unter einem laufenden Leser. Das ist Konfiguration, kein Eingriff in den Kern.
+
+### 4.2 Vertrag des Lesers und der Aufbewahrung
+
+- Ein Leser nimmt keine Sperre. Er liest den Pool der Revision, deren Schlüssel er bestimmt hat. Fehlt dieser, baut er
+  unter der Sperre des Scopes den Pool von jetzt; höchstens 3 Ladungen, dann ein technischer Fehler (#180).
+- Ein ersetzter Pool bleibt 60 s (`$revisiongrace`).
+- Je Scope bleiben höchstens `$maxoldrevisions` = 8 ersetzte Pools, die ältesten gehen zuerst.
+- Jeder Pool geht spätestens mit der TTL von 600 s.
+- **Budget je Scope in Bytes:** (1 + `$maxoldrevisions`) × größter Pool des Scopes + Datensatz der Revisionen.
+  - Gemessen am 02.12. auf der 5.1-Site: Pool mit 420 Items = 368.045 Bytes serialisiert. Das Budget je Scope liegt
+    damit bei rund 3,3 MB.
+  - Linear hochgerechnet, nicht gemessen: 2.500 Items ≈ 2,2 MB je Pool, ≈ 20 MB je Scope.
+- **Test:** `pool_revision_test::test_a_scope_keeps_its_budget_in_bytes`. 20 Änderungen im Abstand von 5 s,
+  Budget erreicht und gehalten (9 Pools), Bytes je Schritt in `issue179-budget.json`.
+
+### 4.3 Fehler der Metadaten
+
+Der Datensatz der Revisionen (`last_<scope>`) ist Datenbestand des Stores. Ihm wird nicht vertraut. Seit 02.12.:
+- Es zählen nur Schlüssel von Pools dieses Scopes. Ein Schlüssel eines anderen Scopes wird von hier nie gelöscht.
+- Zeiten müssen Zahlen sein.
+- Was verworfen wird, wird nicht gelöscht; es geht mit seiner TTL.
+
+**Befund (behoben):** Eine Zeit, die keine Zahl war, beendete die Aufbewahrung mit einem `TypeError`. Damit scheiterte
+das Laden des Pools. Ein fremder Schlüssel mit alter Zeit hätte den Pool eines anderen Scopes gelöscht.
+
+Test: `pool_revision_test::test_a_faulty_record_of_the_revisions_breaks_nothing`, sechs Formen:
+- Zeit ohne Zahl;
+- Schlüssel eines anderen Scopes;
+- Zahl statt Datensatz;
+- Liste;
+- `current` ohne Schlüssel;
+- Paar mit fremdem Scope.
+
+Ein Fehlschlag von `set()` oder `delete()` des Stores wird nicht gemeldet. Folge: Der alte Pool bleibt bis zu seiner TTL
+liegen, das Budget gilt dann bis zu 600 s lang nicht. Fachlich ist das harmlos, weil nur der Schlüssel der aktuellen
+Revision gelesen wird.
+
+### 4.4 Realer Pfad: Leser gegen Purge des Kerns und gegen Änderungen
+
+`cli/measure_cache_purge_race.php`, je Zelle drei Leser und ein Purger bzw. Changer als eigene Prozesse mit
+gemeinsamem Start:
+- Purger: `cache_helper::purge_by_event('changesinitemparams')`, der Pfad des Kerns;
+- Changer: `pool_revision::params_changed()`, der Pfad des Plugins.
+
+Gemessen am 01./02.12. auf den Entwicklungssites 4.5.16 und 5.1 (PostgreSQL, Datei-Store, Pool 420 Items), je 30 s:
+
+| Zelle | Leser-Lesungen | falsche / leere Pools | sichtbare Warnungen | vom Kern stumm geschaltet | technischer Fehler „pool changed several times“ |
+|---|---|---|---|---|---|
+| 4.5, Purge ohne Pause (≈ 2.000/s) | 25–32 je Leser | 0 / 0 | 0 | 0–10 | 0–160 |
+| 4.5, Change ohne Pause | 4–6 | 0 / 0 | 0 | 0 | 17–100 |
+| 4.5, Purge 10/s | 4.318–6.000 | 0 / 0 | 0 | 1–2 | 0 |
+| 4.5, Change 10/s | 4.760–5.783 | 0 / 0 | 0 | 0 | 0 |
+| 5.1, Purge ohne Pause | 23–25 | 0 / 0 | 0 | 1–9 | 14–104 |
+| 5.1, Change ohne Pause | 4–7 | 0 / 0 | 0 | 0 | 0–175 |
+| 5.1, Purge 10/s | 4.267–6.047 | 0 / 0 | 0 | 1–4 | 0–1 |
+| 5.1, Change 10/s | 3.717–6.555 | 0 / 0 | 0 | 0 | 0 |
+
+**Lesart:**
+- In keiner Zelle gab es einen falschen oder leeren Pool.
+- Unter Dauerfeuer (eine Änderung je halbe Millisekunde) wird kaum noch ein Pool fertig. Die Leser bekommen den
+  technischen Fehler von #180, wie entworfen, statt veralteter Daten.
+- Bei 10 Änderungen je Sekunde, immer noch weit über dem Betrieb, lesen alle Leser fast immer.
+- Die vom Kern mit `@` stumm geschalteten Meldungen (`fopen`, `chmod` beim Schreiben) sieht niemand. Gezählt wurden sie
+  über `error_reporting()`.
+- Die Warnung aus `get()` auf 4.5 trat in diesen Läufen nicht auf. Ausgeschlossen ist sie damit nicht; sie liegt im
+  Kern, Mitigation §4.1.
+
+**Messfehler, verworfen:** Der erste Lauf auf 4.5 lief auf einer nicht aktualisierten Site (DB 2026112700). Die
+gespeicherte Definition hielt dort noch die Static-Acceleration der Revisionen. Die Leser sahen deshalb keine Änderung.
+Nach `admin/cli/upgrade.php` wurde neu gemessen.
+
+**Für den Betrieb heißt das:** Nach dem Einspielen von #180 muss das Upgrade laufen. Erst dann gilt die Definition ohne
+Static-Acceleration. Ein reiner Code-Austausch reicht nicht.
+

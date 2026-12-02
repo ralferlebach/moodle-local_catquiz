@@ -1694,7 +1694,11 @@ class catquiz_handler {
 
         $scaleids = array_merge([$catscaleid], \local_catquiz\catscale::get_subscale_ids($catscaleid));
         [$insql, $params] = $DB->get_in_or_equal($scaleids, SQL_PARAMS_NAMED, 'scale');
+        // Issue #157 (audit of the call sites, 01.12.2026): an item belongs to the context it is filed in. An attempt
+        // takes its items from the context of its scale (catscale::get_context_id(), as fetch_question_id() does at the
+        // start); an item of the scale in another context made the test ready although its attempt found none.
+        $params['contextid'] = (int) \local_catquiz\catscale::get_context_id($catscaleid);
 
-        return $DB->record_exists_select('local_catquiz_items', "catscaleid $insql", $params);
+        return $DB->record_exists_select('local_catquiz_items', "catscaleid $insql AND contextid = :contextid", $params);
     }
 }

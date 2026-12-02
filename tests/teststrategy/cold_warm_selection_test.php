@@ -290,6 +290,119 @@ final class cold_warm_selection_test extends advanced_testcase {
     }
 
     /**
+     * The six strategies whose scores take the time penalty factor (issue #182) and the settings of issues #181/#182.
+     *
+     * @return array
+     */
+    public static function policy_cases(): array {
+        $cases = [];
+        $strategies = [
+            'FASTEST' => LOCAL_CATQUIZ_STRATEGY_FASTEST,
+            'BALANCED' => LOCAL_CATQUIZ_STRATEGY_BALANCED,
+            'ALLSUBS' => LOCAL_CATQUIZ_STRATEGY_ALLSUBS,
+            'LOWESTSUB' => LOCAL_CATQUIZ_STRATEGY_LOWESTSUB,
+            'HIGHESTSUB' => LOCAL_CATQUIZ_STRATEGY_HIGHESTSUB,
+            'RELSUBS' => LOCAL_CATQUIZ_STRATEGY_RELSUBS,
+            // Re-audit 01.12.2026 (#182 DoD02: FASTEST/CLASSIC by the contract before): CLASSIC too.
+            'CLASSIC' => LOCAL_CATQUIZ_STRATEGY_CLASSIC,
+        ];
+        foreach ($strategies as $name => $strategy) {
+            foreach (['default', 'penalty0', 'population0', 'crowd', 'crowd400', 'crowd0', 'crowd1'] as $variant) {
+                $cases["{$name} {$variant}"] = [$strategy, $variant];
+            }
+        }
+        return $cases;
+    }
+
+    /**
+     * Golden selections of two attempts of one person in a row (issues #181 DoD01, #182 DoD02, re-audit 01.12.2026):
+     * the second attempt has the first as its history, so the time penalty decides. Variants:
+     * - `default`: minimum population not set (50), time penalty 10 days - the behaviour before the settings; the
+     *   golden of this variant was recorded with the engine before #181/#182 (2026113001) and is the same now;
+     * - `penalty0`: time penalty off (factor exactly 1.0);
+     * - `population0`: minimum population off;
+     * - `crowd...`: one attempt of a person without an ability of their own, in a scale where 60 other persons have one
+     *   (mean 1.5): `crowd` minimum not set (50 - the population is the start and the prior; also recorded before
+     *   #181/#182), `crowd400` (60 < 400: start 0, SD 1), `crowd0` (off: start 0, SD 1, the population not read);
+     *   `crowd1`: minimum 1 with a single other person (its value the start, a spread of 0 raised as before).
+     * Recorded in tests/fixtures/policy_goldens.json (CATQUIZ_WRITE_GOLDEN=1), compared by label.
+     *
+     * @dataProvider policy_cases
+     * @param int $strategy
+     * @param string $variant
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('policy_cases')]
+    public function test_policy_goldens(int $strategy, string $variant): void {
+        global $DB, $USER;
+        $this->settings($strategy);
+        unset_config('population_minimum', 'local_catquiz');
+        set_config('time_penalty_threshold', 10, 'local_catquiz');
+        if ($variant === 'penalty0') {
+            set_config('time_penalty_threshold', 0, 'local_catquiz');
+        } else if ($variant === 'population0') {
+            set_config('population_minimum', 0, 'local_catquiz');
+        }
+        if (strpos($variant, 'crowd') === 0) {
+            $this->crowd($variant === 'crowd1' ? 1 : 60);
+            if ($variant !== 'crowd') {
+                $minimum = ['crowd400' => '400', 'crowd0' => '0', 'crowd1' => '1'][$variant];
+                set_config('population_minimum', $minimum, 'local_catquiz');
+            }
+        }
+        $runs = [];
+        foreach (strpos($variant, 'crowd') === 0 ? [1] : [1, 2] as $run) {
+            [$ids, $status] = $this->play(false);
+            $runs[] = ['labels' => self::labels($ids), 'status' => $status];
+            // The attempt ends; the next one starts with it as history.
+            $DB->set_field('adaptivequiz_attempt', 'attemptstate', 'complete', ['userid' => $USER->id]);
+        }
+        $this->resetDebugging();
+        $key = $strategy . ':' . $variant;
+        $file = __DIR__ . '/../fixtures/policy_goldens.json';
+        $golden = file_exists($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
+        if (getenv('CATQUIZ_WRITE_GOLDEN')) {
+            $golden[$key] = $runs;
+            ksort($golden);
+            file_put_contents($file, json_encode($golden, JSON_PRETTY_PRINT) . "\n");
+        }
+        $this->assertArrayHasKey($key, $golden, 'No golden: ' . json_encode($runs));
+        $this->assertSame($golden[$key], $runs, 'Selection: ' . json_encode($runs));
+    }
+
+    /**
+     * Other persons with an ability in the root scale of the pool, in its CAT context (#181 goldens): mean 1.5.
+     *
+     * @param int $n
+     */
+    private function crowd(int $n): void {
+        global $DB;
+        $contextid = (int) catscale::get_context_id($this->rootid);
+        $rows = [];
+        for ($i = 0; $i < $n; $i++) {
+            $user = $this->getDataGenerator()->create_user();
+            $rows[] = (object) ['userid' => $user->id, 'catscaleid' => $this->rootid, 'contextid' => $contextid,
+                'ability' => $n === 1 ? 1.5 : 1.5 + (($i % 2) ? 0.5 : -0.5), 'standarderror' => 0.3, 'isvalid' => 1,
+                'timecreated' => 1000 + $i, 'timemodified' => 1000 + $i];
+        }
+        $DB->insert_records('local_catquiz_personparams', $rows);
+    }
+
+    /**
+     * #181 DoD01 in the full path: a minimum the population does not reach (400 > 60) selects as a switched-off minimum,
+     * for every strategy. (In this fixture the population of 60 above the default minimum is read - 60 rows - but the
+     * selection of all six strategies is the same with and without it, before #181 as now: see doc/issue-181-182.)
+     */
+    public function test_a_minimum_not_reached_selects_as_switched_off(): void {
+        $file = __DIR__ . '/../fixtures/policy_goldens.json';
+        $golden = json_decode((string) file_get_contents($file), true) ?: [];
+        foreach (self::policy_cases() as [$strategy, $variant]) {
+            if ($variant === 'crowd400') {
+                $this->assertSame($golden["{$strategy}:crowd0"], $golden["{$strategy}:crowd400"], "Strategy {$strategy}");
+            }
+        }
+    }
+
+    /**
      * Same database state, cold or warm caches: the same questions in the same order, the same end.
      *
      * @param int $strategy

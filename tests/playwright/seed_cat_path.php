@@ -69,6 +69,9 @@ $password = 'Path!' . substr(sha1((string) random_int(0, PHP_INT_MAX)), 0, 10);
 
 $coursea = $generator->create_course(['fullname' => 'CAT path A', 'shortname' => 'catpath-a', 'enablecompletion' => 1]);
 $courseb = $generator->create_course(['fullname' => 'CAT path B', 'shortname' => 'catpath-b', 'enablecompletion' => 1]);
+// The course reset of lifecycle.spec.ts resets every attempt of its course: a course of its own, so that it leaves the
+// attempts of the other stories (the statistics of course A) alone.
+$coursereset = $generator->create_course(['fullname' => 'CAT path reset', 'shortname' => 'catpath-reset']);
 $catquiz = $generator->get_plugin_generator('local_catquiz');
 $catquiz->create_catquiz_questions([
     'filepath' => 'local/catquiz/tests/fixtures/simulation.xml', 'filename' => 'simulation.xml', 'courseid' => $coursea->id,
@@ -91,6 +94,10 @@ $user = function (string $name, array $courses, string $role = 'student') use ($
 };
 $user('teachera', [$coursea], 'editingteacher');
 $user('teacherb', [$courseb], 'editingteacher');
+// Host #27 and #181/#182 in the browser (lifecycle.spec.ts).
+foreach (['lifecycle', 'lifecycleb', 'policyclassic', 'policyfastest'] as $name) {
+    $user($name, [$coursea, $coursereset]);
+}
 
 // A CAT test of the Simulation scale: course, name, strategy, settings, the names of the scales selected (empty:
 // all), visibility. Returns the adaptivequiz with its context and cm.
@@ -195,12 +202,26 @@ foreach (['before', 'after'] as $when) {
     $alltests[] = $quiz;
 }
 // The two lengths of the production cases of engine #174 (LTI): lowest skill gap after 13, relevant subscales after 17.
+// The subscales reported and the global scale not, as on the LTI site: the strategy decides the primary scale, and
+// the global scale is not in the projection (#174 DoD3).
+$reportall = function (stdClass $quiz) use ($DB): void {
+    $row = $DB->get_record('local_catquiz_tests', ['componentid' => $quiz->id, 'component' => 'mod_adaptivequiz'], '*', MUST_EXIST);
+    $json = json_decode($row->json);
+    foreach ($DB->get_records_select('local_catquiz_catscales', 'parentid <> 0', null, 'id', 'id') as $scale) {
+        $json->{'catquiz_scalereportcheckbox_' . $scale->id} = 1;
+    }
+    $DB->set_field('local_catquiz_tests', 'json', json_encode($json), ['id' => $row->id]);
+};
 $quiz = $test($coursea, 'Path length 13', LOCAL_CATQUIZ_STRATEGY_LOWESTSUB, ['catquiz_maxquestions' => 13]);
+$reportall($quiz);
 $out['CATPATH_CMID_LEN13'] = $quiz->cm->id;
 $alltests[] = $quiz;
 $quiz = $test($coursea, 'Path length 17', LOCAL_CATQUIZ_STRATEGY_RELSUBS, ['catquiz_maxquestions' => 17]);
+$reportall($quiz);
 $out['CATPATH_CMID_LEN17'] = $quiz->cm->id;
 $alltests[] = $quiz;
+$quiz = $test($coursereset, 'Path reset', LOCAL_CATQUIZ_STRATEGY_CLASSIC);
+$out['CATPATH_CMID_RESET'] = $quiz->cm->id;
 $quiz = $test($coursea, 'Path hidden', LOCAL_CATQUIZ_STRATEGY_CLASSIC, [], [], false);
 $out['CATPATH_CMID_HIDDEN'] = $quiz->cm->id;
 $alltests[] = $quiz;

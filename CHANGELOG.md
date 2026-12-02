@@ -1,5 +1,55 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120201, 02.12.2026; Re-Audit vom 01.12.2026 abends)
+
+Re-Audit vom 01.12.2026 abends, ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120201 und
+`adaptivequizcatmodel_catquiz` 2026120201. Der numerische Kern ist unverändert.
+
+- **#181/#182 – dauerhafte Provenienz:**
+  - `attempt_policies` hält die Policies eines Versuchs im Ergebnis (`local_catquiz_attempts.json`). Sie bleiben nach
+    dem Löschen von Kopf und Schritten (Retention) lesbar.
+  - Fehlt der Eintrag, heißt das „unbekannt“; heutige Einstellungen werden nicht als damalige rekonstruiert.
+  - Der Export zeigt sie in der Spalte `policies`.
+  - Budget im Kopf: 16 Einträge, verworfene werden gezählt (`policiesdropped`).
+  - Goldens von sieben Strategien (mit CLASSIC) × sieben Policy-Varianten (`tests/fixtures/policy_goldens.json`),
+    auf beiden Linien gleich.
+- **#180:**
+  - `pool_revision::bump()` schreibt nach einem Timeout der Sperre unter der Sperre erneut.
+  - `create_missing()` verwendet dieselbe Sperre.
+  - Test: Eine Änderung geht nie an eine gleichzeitige Erzeugung verloren.
+- **#179:**
+  - Der Datensatz der Revisionen wird geprüft: nur Schlüssel des eigenen Scopes, Zeiten als Zahlen.
+  - Vorher beendete eine Zeit ohne Zahl das Laden des Pools mit einem `TypeError`. Ein fremder Schlüssel hätte den
+    Pool eines anderen Scopes gelöscht.
+  - Neu: Budget je Scope in Bytes (Test) und `cli/measure_cache_purge_race.php` (Leser gegen Purge des Kerns und
+    gegen Änderungen, echte Prozesse).
+  - Inventar der Stores in `doc/issue-179-cache-wettlauf.md` §4.
+- **#157 – statischer Audit aller Aufrufstellen:**
+  - `tests/local/pool/call_site_audit_test.php` mit Manifest `tests/fixtures/issue157_call_sites.json`. Eine neue
+    Stelle macht ihn rot, bis sie eingeordnet ist.
+  - Befunde, behoben:
+    - `catquiz_handler::is_ready_for_attempt()` ohne Kontextfilter: Ein Item der Skala in einem anderen Kontext
+      machte den Test bereit;
+    - `testenvironment::get_num_items_for_test()` zählte die Items aller Kontexte;
+    - `get_sql_for_new_responses()` zählte einen Antwortschritt je Item seiner Frage.
+- **#159:**
+  - Ohne Arbeitsstand (nach Retention) bleibt eine ungeklärte Zeile der Verlaufstabelle „unbekannt“. Sie wird als „?“
+    gezeigt und nicht nummeriert.
+  - Vorher wurde sie „kein Pilot“.
+- **#163:**
+  - `standard_error_trace_test` hält den Standardfehler je Schritt aus dem Verlauf (`progress_steps`), dazu Snapshot
+    und Ergebniszeilen von CLASSIC, FASTEST und RELSUBS fest (`tests/fixtures/se_trace_golden.json`).
+  - Gegenüberstellung vor/nach 2026102408 in `doc/issue-163-se-vergleich.md`.
+- **#174:**
+  - `global_scale_invariant_test::test_the_stored_forms_against_their_golden` deckt die LTI-Formen 13/17,
+    `no_stored_result` leer und nicht leer sowie die alten JSON-Formen ab (`tests/fixtures/root_result_golden.json`).
+    Lesen schreibt nichts.
+  - Die echte Kette mit Wurzel und Primärskala getrennt prüft der Adapter.
+- **Adapter #13:** `catscale::user_question_stats_generation()` und `undo_user_question_stats_renewal()` für die
+  Kompensation eines zurückgerollten Starts.
+- **Partner:** `mod_adaptivequiz` 2026120201, `adaptivequizcatmodel_catquiz` 2026120201. Push-Reihenfolge: Host, Adapter, dann
+  diese Version.
+
 ## 1.3.2 (2026120103, 01.12.2026; Re-Audit vom 01.12.2026)
 
 Re-Audit vom 01.12.2026: #181 und #182 vervollständigt. Der numerische Kern ist unverändert.

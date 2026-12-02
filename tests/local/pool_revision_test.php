@@ -233,6 +233,49 @@ final class pool_revision_test extends advanced_testcase {
     }
 
     /**
+     * Issue #180 (re-audit 01.12.2026 evening): a change that does not get the lock of the tokens in time is not lost
+     * to a creation of missing tokens that held the lock meanwhile - its tokens are written again under the lock. Only
+     * when the lock is not had twice does the unlocked write stand alone, counted and reported.
+     */
+    public function test_a_change_is_never_lost_to_a_creation_holding_the_lock(): void {
+        $this->resetAfterTest();
+        pool_revision::cache()->purge();
+        pool_revision::$bumpstats = ['locked' => 0, 'relocked' => 0, 'unlocked' => 0];
+        $before = pool_revision::of(5, 7);
+        $calls = 0;
+        pool_revision::$locker = function (int $timeout) use (&$calls) {
+            $calls++;
+            if ($calls === 1) {
+                // The first attempt times out: create_missing() holds the lock ...
+                return false;
+            }
+            // ... and, having read the key as missing before, writes a token of its own after the unlocked write.
+            pool_revision::cache()->set('r7', 'heldbycreation');
+            return \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', $timeout);
+        };
+        try {
+            pool_revision::scale_changed(7);
+        } finally {
+            pool_revision::$locker = null;
+        }
+        $this->assertNotSame('heldbycreation', pool_revision::cache()->get('r7'), 'The change was lost to the creation.');
+        $this->assertNotSame($before, pool_revision::of(5, 7));
+        $this->assertSame(['locked' => 0, 'relocked' => 1, 'unlocked' => 0], pool_revision::$bumpstats);
+
+        // Not had twice: written anyway, counted, reported.
+        $before = pool_revision::of(5, 7);
+        pool_revision::$locker = fn(int $timeout) => false;
+        try {
+            pool_revision::scale_changed(7);
+        } finally {
+            pool_revision::$locker = null;
+        }
+        $this->assertDebuggingCalled();
+        $this->assertNotSame($before, pool_revision::of(5, 7));
+        $this->assertSame(1, pool_revision::$bumpstats['unlocked']);
+    }
+
+    /**
      * Each kind of change rebuilds exactly the pools it touches (AK4).
      */
     public function test_a_change_rebuilds_only_the_pools_it_touches(): void {
@@ -488,5 +531,96 @@ final class pool_revision_test extends advanced_testcase {
         }
         $this->expectException(\coding_exception::class);
         pool_revision::invalidate_for_deployment(0, 0, false);
+    }
+    /**
+     * Faults of the record of the revisions (issue #179, re-audit 01.12.2026): whatever the store holds under the key of
+     * the record, the next load of the pool works, writes a sound record and never deletes a pool of another scope.
+     * Before, a time that was no number ended the load with a TypeError.
+     */
+    public function test_a_faulty_record_of_the_revisions_breaks_nothing(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->build();
+        $cache = cache::make('local_catquiz', 'runtimepool');
+        $context = $this->contexts['C1'];
+        $own = new catscale($this->scales['R1']);
+        (new catscale($this->scales['R2']))->get_testitems($context, true);
+        $other = catscale::pool_key($context, true, $this->scales['R2'], []);
+        $base = catscale::pool_base_key($context, true, $this->scales['R1'], []);
+        $lastkey = 'last_' . $base;
+        $faults = [
+            'a time that is no number' => fn(string $current) => ['current' => $current, 'old' => [$base . '_x' => 'yesterday']],
+            'the key of another scope' => fn(string $current) => ['current' => $current, 'old' => [$other => 1]],
+            'a number' => fn(string $current) => 42,
+            'a list' => fn(string $current) => [1, 2, 3],
+            'a current that is no key' => fn(string $current) => ['current' => 7, 'old' => [7 => 1]],
+            'a pair with another scope' => fn(string $current) => [$other, $other],
+        ];
+        foreach ($faults as $name => $fault) {
+            $own->get_testitems($context, true);
+            $current = catscale::pool_key($context, true, $this->scales['R1'], []);
+            $cache->set($lastkey, $fault($current));
+            pool_revision::params_changed($context, [$this->scales['R1']]);
+            $pool = $own->get_testitems($context, true);
+            $this->assertNotEmpty($pool, "$name: the pool loads.");
+            $new = catscale::pool_key($context, true, $this->scales['R1'], []);
+            $this->assertNotSame($current, $new);
+            $this->assertNotFalse($cache->get($new), "$name: the new pool is stored.");
+            $this->assertNotFalse($cache->get($other), "$name: the pool of another scope stays.");
+            $record = $cache->get($lastkey);
+            $this->assertSame($new, $record['current'], "$name: a sound record.");
+            foreach ($record['old'] as $key => $replaced) {
+                $this->assertStringStartsWith($base . '_', (string) $key, "$name: only keys of this scope.");
+                $this->assertIsInt($replaced, "$name: times are numbers.");
+            }
+        }
+    }
+    /**
+     * The budget of a pool scope in bytes (issue #179, re-audit 01.12.2026): the current pool, at most
+     * catscale::$maxoldrevisions replaced ones and the record - (1 + $maxoldrevisions) times the largest pool plus the
+     * record, whatever the number of changes. With CATQUIZ_EVIDENCE_DIR the bytes after every change are written to
+     * issue179-budget.json there.
+     */
+    public function test_a_scope_keeps_its_budget_in_bytes(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->build(12);
+        $cache = cache::make('local_catquiz', 'runtimepool');
+        $context = $this->contexts['C1'];
+        $scale = new catscale($this->scales['R1']);
+        $lastkey = 'last_' . catscale::pool_base_key($context, true, $this->scales['R1'], []);
+        catscale::$now = 2000000;
+        $series = [];
+        try {
+            $largest = 0;
+            for ($i = 0; $i < 20; $i++) {
+                $scale->get_testitems($context, true);
+                $record = $cache->get($lastkey);
+                $keys = array_merge([$record['current']], array_keys($record['old']));
+                $bytes = strlen(serialize($record));
+                foreach ($keys as $key) {
+                    $pool = $cache->get($key);
+                    $this->assertNotFalse($pool, "Change $i: a pool the record names is there.");
+                    $size = strlen(serialize($pool));
+                    $largest = max($largest, $size);
+                    $bytes += $size;
+                }
+                $budget = (1 + catscale::$maxoldrevisions) * $largest + strlen(serialize($record));
+                $this->assertLessThanOrEqual($budget, $bytes, "Change $i: within the budget.");
+                $this->assertLessThanOrEqual(1 + catscale::$maxoldrevisions, count($keys));
+                $series[] = ['change' => $i, 'pools' => count($keys), 'bytes' => $bytes, 'largestpool' => $largest,
+                    'budget' => $budget];
+                pool_revision::params_changed($context, [$this->scales['R1']]);
+                catscale::$now += 5;
+            }
+        } finally {
+            catscale::$now = null;
+        }
+        $this->assertSame(1 + catscale::$maxoldrevisions, end($series)['pools'], 'The budget is reached and held.');
+        if ($dir = getenv('CATQUIZ_EVIDENCE_DIR')) {
+            file_put_contents($dir . '/issue179-budget.json', json_encode([
+                'maxoldrevisions' => catscale::$maxoldrevisions, 'grace' => catscale::$revisiongrace, 'series' => $series,
+            ], JSON_PRETTY_PRINT));
+        }
     }
 }

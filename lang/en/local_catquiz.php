@@ -422,6 +422,7 @@ $string['feedback_table_correctness'] = 'Result';
 $string['feedback_table_givenanswer'] = 'Given answer:';
 $string['feedback_table_notrecorded'] = 'Not recorded: the ability after this answer was not stored with the attempt';
 $string['feedback_table_pilot'] = 'Pilot question, not scored';
+$string['feedback_table_pilotunknown'] = 'Not known whether this was a pilot question: its parameters can no longer be resolved and the working state of the attempt is no longer stored';
 $string['feedback_table_questionnumber'] = '#';
 $string['feedback_uncertainty_factor_desc'] = 'If greater than 0, a categorical feedback range is only shown when the confidence interval ability +/- k*SE lies fully within one range. 0 disables this.';
 $string['feedback_uncertainty_factor_name'] = 'Feedback uncertainty factor (k)';
