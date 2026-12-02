@@ -835,10 +835,18 @@ class testenvironment {
     public static function get_num_items_for_test(int $id): int {
         global $DB;
         $activescales = self::get_active_scales($id);
-        // The cache key consists of the active scales, so that we can re-use the same cache if multiple tests have the same set of
-        // active scales. Scales have to be separated so that active scales 1 and 2 are not considered the same as active scale 12.
+        if (!$activescales) {
+            return 0;
+        }
+        // Issue #157 (audit of the call sites, 01.12.2026): the items of the context the test takes its items from - the
+        // context of its scale, as at the start of an attempt. Items of the same scales in other contexts counted too.
+        $catscaleid = (int) $DB->get_field('local_catquiz_tests', 'catscaleid', ['id' => $id]);
+        $contextid = (int) catscale::get_context_id($catscaleid ?: reset($activescales));
+        // The cache key consists of the context and the active scales, so that we can re-use the same cache if multiple
+        // tests have the same context and set of active scales. Scales have to be separated so that active scales 1 and 2
+        // are not considered the same as active scale 12.
         // Update: Since the cash key might get too long, we use the hashed value as key.
-        $hashedkey = hash('crc32', implode('_', $activescales));
+        $hashedkey = hash('crc32', $contextid . ':' . implode('_', $activescales));
         $cache = cache::make('local_catquiz', 'catscales_num_items');
         if ($numquestions = $cache->get($hashedkey)) {
             return $numquestions;
@@ -849,7 +857,8 @@ class testenvironment {
             SQL_PARAMS_NAMED,
             'incatscales'
         );
-        $numquestions = $DB->count_records_select('local_catquiz_items', "catscaleid $insql", $inparams);
+        $inparams['contextid'] = $contextid;
+        $numquestions = $DB->count_records_select('local_catquiz_items', "catscaleid $insql AND contextid = :contextid", $inparams);
         $cache->set($hashedkey, $numquestions);
         return $numquestions;
     }

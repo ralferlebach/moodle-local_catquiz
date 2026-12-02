@@ -103,6 +103,19 @@ test.describe('CAT attempt path @catpath', () => {
             expectFinishedOnce(state, length);
             // Engine #174: the forms of the production attempts - global scale missing, no stored result - are gone.
             await expect(page.locator('body')).not.toContainText(/global_scale_missing|no_stored_result/);
+            // Engine #174 DoD3: the global scale has its own row, every answer counted once, apart from the primary scale.
+            expect(state.root, 'the result row of the global scale').toBeTruthy();
+            expect(state.root!.source).toBe('current');
+            expect(state.root!.n).toBe(length);
+            expect(state.primaries!.length, 'a primary scale').toBeGreaterThan(0);
+            expect(state.primaries!.some((row) => row.scaleid !== state.root!.scaleid), 'a subscale is primary, as on LTI')
+                .toBe(true);
+            expect(state.root!.isprimary, 'the global scale apart from the primary subscale').toBe(0);
+            // Engine #163 (browser golden): the standard error of the global scale is the Fisher information of the
+            // answers, in the snapshot and in the row - computed here independently of the engine.
+            expect(state.sereference, 'the reference (2PL pool)').not.toBeNull();
+            expect(Math.abs(state.snapshotse! - state.sereference!)).toBeLessThan(5e-4);
+            expect(Math.abs(state.root!.se! - state.snapshotse!)).toBeLessThan(5e-5);
             expect(errors).toEqual([]);
         });
     }

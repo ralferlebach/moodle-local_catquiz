@@ -500,4 +500,97 @@ final class global_scale_invariant_test extends \advanced_testcase {
         $projection = [12 => ['value' => -0.44, 'toreport' => true]];
         $this->assertSame($projection, attempt_result_validator::complete_measurement_state($projection, null, [], 10));
     }
+    /**
+     * The forms of the stored results as the golden fixture fixes them (#174 DoD1/AK7, re-audit 01.12.2026): the two
+     * forms of the LTI attempts (lowest skill gap after 13, relevant subscales after 17 questions - a valid subscale,
+     * the global scale missing in the projection), the forms that gave "no_stored_result" (an empty projection and a
+     * non-empty one with hidden or excluded scales only), the fallback to the custom scale feedback and a legacy
+     * snapshot with scalar entries.
+     *
+     * @return array
+     */
+    public static function stored_forms(): array {
+        $forms = [];
+        foreach (self::projections() as $name => [$projection, $primary, $answers]) {
+            $json = ['personabilities_abilities' => $projection, 'customscalefeedback_abilities' => []];
+            if ($primary !== null) {
+                $json['primaryscale'] = ['id' => $primary];
+            }
+            $forms[$name] = [$json, $answers];
+        }
+        $forms['custom scale feedback as fallback'] = [[
+            'personabilities_abilities' => [],
+            'customscalefeedback_abilities' => [13 => ['value' => 0.93, 'toreport' => true, 'primary' => true]],
+            'primaryscale' => ['id' => 13],
+        ], [12 => 5, 13 => 8]];
+        $forms['legacy scalar entries'] = [['personabilities_abilities' => [10 => 0.37, 12 => -0.44]], [12 => 5, 13 => 8]];
+        return $forms;
+    }
+
+    /**
+     * Each stored form gives the result and the rows of its golden, and reading it writes nothing: the stored JSON stays
+     * as it is - no repair, no revalidation of old data (AK7). The golden is tests/fixtures/root_result_golden.json;
+     * CATQUIZ_WRITE_GOLDEN=1 writes it anew.
+     *
+     * @dataProvider stored_forms
+     * @param array $json The stored JSON, without the standard errors (estimates() adds them).
+     * @param array $answers scaleid => number of productive answers
+     */
+    public function test_the_stored_forms_against_their_golden(array $json, array $answers): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->preventResetByRollback();
+        [$abilities, $se] = self::estimates();
+        $json['se'] = $se;
+        $name = $this->dataName();
+        [$hostid, $catid] = $this->attempt(array_map(fn($n) => self::mixed($n), $answers), $abilities, $json);
+        $stored = $DB->get_field('local_catquiz_attempts', 'json', ['id' => $catid]);
+
+        $writes = $DB->perf_get_writes();
+        $result = attempt_result_validator::validate($hostid);
+        $this->assertSame($writes, $DB->perf_get_writes(), 'Reading the stored form writes nothing.');
+        $this->assertSame($stored, $DB->get_field('local_catquiz_attempts', 'json', ['id' => $catid]), 'JSON unchanged.');
+        $scales = [];
+        foreach ($result->get_scale_results() as $scale) {
+            $reasons = $scale->rejectionreasons;
+            sort($reasons);
+            $scales[$scale->scaleid] = [
+                'score' => $scale->score, 'se' => $scale->standarderror, 'n' => $scale->n,
+                'measured' => $scale->measuredincurrentattempt, 'statisticallyvalid' => $scale->statisticallyvalid,
+                'reportable' => $scale->reportable, 'primary' => $scale->primary, 'valid' => $scale->valid,
+                'reasons' => $reasons,
+            ];
+        }
+        ksort($scales);
+        $this->assertTrue(attempt_finalizer::finalize($hostid, time(), 'reason'));
+        $rows = [];
+        foreach ($DB->get_records('local_catquiz_personparams', ['attemptid' => $catid], 'catscaleid') as $row) {
+            $rows[(int) $row->catscaleid] = [
+                'ability' => $row->ability === null ? null : round((float) $row->ability, 4),
+                'se' => $row->standarderror === null ? null : round((float) $row->standarderror, 4),
+                'n' => $row->n === null ? null : (int) $row->n, 'isvalid' => (int) $row->isvalid,
+                'isprimary' => (int) $row->isprimary, 'source' => $row->resultsource,
+                'status' => (string) $row->validationstatus,
+            ];
+        }
+        // The finalisation adds what an end adds (the message of the enrolment), and keeps every stored entry.
+        $after = json_decode($DB->get_field('local_catquiz_attempts', 'json', ['id' => $catid]), true);
+        foreach (json_decode($stored, true) as $key => $value) {
+            $this->assertSame($value, $after[$key] ?? null, "The stored entry $key is kept.");
+        }
+        $actual = ['scales' => $scales, 'rows' => $rows];
+
+        $file = __DIR__ . '/../../fixtures/root_result_golden.json';
+        $golden = is_readable($file) ? json_decode(file_get_contents($file), true) : [];
+        if (getenv('CATQUIZ_WRITE_GOLDEN')) {
+            $golden[$name] = json_decode(json_encode($actual), true);
+            ksort($golden);
+            file_put_contents($file, json_encode($golden, JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION) . "\n");
+        }
+        $this->assertArrayHasKey($name, $golden, 'The golden holds this form.');
+        $this->assertEquals($golden[$name], json_decode(json_encode($actual), true), "The form \"$name\".");
+        // Every form keeps the global scale - its own estimate, never the value of another scale.
+        $this->assertArrayHasKey(self::ROOT, $rows, 'The global scale has its row.');
+        $this->assertSame(0.37, $rows[self::ROOT]['ability']);
+    }
 }

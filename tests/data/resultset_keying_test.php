@@ -263,4 +263,49 @@ final class resultset_keying_test extends advanced_testcase {
         $this->assertSame([905], array_map(fn($r) => (int) $r->attemptid, array_values($newest)));
         $this->assertDebuggingNotCalled();
     }
+    /**
+     * The new answers since the last calculation count each answer step once (issue #157, audit of the call sites,
+     * 01.12.2026): also for a question in two sibling scales and in a copied context of the same scale.
+     */
+    public function test_new_responses_count_each_step_once(): void {
+        global $DB;
+        $root = $this->scale();
+        $first = $this->scale($root);
+        $second = $this->scale($root);
+        $question = $this->question();
+        $this->item($question->id, $first);
+        $this->item($question->id, $second);
+        $copy = (int) $DB->insert_record('local_catquiz_items', (object) [
+            'componentid' => $question->id, 'componentname' => 'question', 'catscaleid' => $first,
+            'contextid' => $this->contextid + 1000, 'status' => LOCAL_CATQUIZ_TESTITEM_STATUS_ACTIVE,
+        ]);
+        $this->assertGreaterThan(0, $copy);
+        $quba = question_engine::make_questions_usage_by_activity('local_catquiz', \context_system::instance());
+        $quba->set_preferred_behaviour('deferredfeedback');
+        $slot = $quba->add_question(\question_bank::load_question($question->id));
+        $quba->start_question($slot);
+        $quba->process_action($slot, ['answer' => 1]);
+        $quba->finish_all_questions(time());
+        question_engine::save_questions_usage_by_activity($quba);
+        $finished = $DB->count_records_sql(
+            'SELECT COUNT(1) FROM {question_attempt_steps} s JOIN {question_attempts} qa ON qa.id = s.questionattemptid
+              WHERE qa.questionusageid = :usage AND s.state = :state',
+            ['usage' => $quba->get_id(), 'state' => 'gradedright']
+        );
+        $this->assertSame(1, $finished);
+
+        [$sql, $params] = catquiz::get_sql_for_new_responses($this->contextid, [$root, $first, $second], 0);
+        [$unfinished, $unfinishedparams] = $DB->get_in_or_equal(
+            ['notstarted', 'unprocessed', 'todo', 'invalid', 'complete'],
+            SQL_PARAMS_NAMED,
+            'state',
+            false
+        );
+        $steps = $DB->count_records_sql(
+            "SELECT COUNT(1) FROM {question_attempt_steps} s JOIN {question_attempts} qa ON qa.id = s.questionattemptid
+              WHERE qa.questionusageid = :usage AND s.state $unfinished",
+            ['usage' => $quba->get_id()] + $unfinishedparams
+        );
+        $this->assertSame($steps, $DB->count_records_sql($sql, $params), 'Each answer step once, not once per item.');
+    }
 }

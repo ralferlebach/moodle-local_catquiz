@@ -58,6 +58,21 @@ export interface AttemptState {
     completionevents?: number | null;
     grade?: number | null;
     completion?: number;
+    root?: ResultRow | null;
+    primaries?: ResultRow[];
+    snapshotse?: number | null;
+    sereference?: number | null;
+}
+
+/** A result row (local_catquiz_personparams) of a scale. */
+export interface ResultRow {
+    scaleid: number;
+    ability: number | null;
+    se: number | null;
+    n: number | null;
+    isvalid: number;
+    isprimary: number;
+    source: string;
 }
 
 /**

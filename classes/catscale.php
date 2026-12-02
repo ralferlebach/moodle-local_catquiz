@@ -836,16 +836,28 @@ class catscale {
     private static function read_revisions(\cache $poolcache, string $lastkey): array {
         $record = $poolcache->get($lastkey);
         if (is_string($record)) {
-            return ['current' => $record, 'old' => []];
-        }
-        if (is_array($record) && array_key_exists('current', $record) && is_array($record['old'] ?? null)) {
-            return $record;
-        }
-        if (is_array($record) && count($record) === 2 && array_key_exists(1, $record)) {
+            $record = ['current' => $record, 'old' => []];
+        } else if (is_array($record) && array_key_exists('current', $record) && is_array($record['old'] ?? null)) {
+            $record = ['current' => $record['current'], 'old' => $record['old']];
+        } else if (is_array($record) && count($record) === 2 && array_key_exists(1, $record)) {
             [$before, $current] = $record;
-            return ['current' => $current, 'old' => is_string($before) ? [$before => self::$now ?? time()] : []];
+            $record = ['current' => $current, 'old' => is_string($before) ? [$before => self::$now ?? time()] : []];
+        } else {
+            $record = ['current' => null, 'old' => []];
         }
-        return ['current' => null, 'old' => []];
+        /* Issue #179 (re-audit 01.12.2026, faults of the metadata): the record is data of the store, not trusted. Only
+           keys of pools of this scope count - a key of another scope is never deleted from here -, and a time is a
+           number. A time that was no number broke the retention with a TypeError, and with it the load of the pool.
+           What is dropped from the record is not deleted: it goes with its lifetime in the store. */
+        $prefix = substr($lastkey, strlen('last_')) . '_';
+        $own = fn($key): bool => is_string($key) && str_starts_with($key, $prefix);
+        $old = [];
+        foreach ($record['old'] as $key => $replaced) {
+            if ($own((string) $key) && is_numeric($replaced)) {
+                $old[(string) $key] = (int) $replaced;
+            }
+        }
+        return ['current' => $own($record['current']) ? $record['current'] : null, 'old' => $old];
     }
 
     /**
@@ -1050,6 +1062,32 @@ class catscale {
         $cache = attempt_cache::cache();
         $cache->delete(self::user_stats_key($userid));
         $cache->set(self::STATS_GENERATION_KEY, (int) $cache->get(self::STATS_GENERATION_KEY) + 1);
+    }
+
+    /**
+     * The generation of the question statistics of this session (adapter #13): renew_user_question_stats() counts it up.
+     *
+     * @return int
+     */
+    public static function user_question_stats_generation(): int {
+        return (int) attempt_cache::cache()->get(self::STATS_GENERATION_KEY);
+    }
+
+    /**
+     * Takes back the renewal of an attempt start that was rolled back (mod_adaptivequiz #27, adapter #13) - only that
+     * one: when the generation is still the one the start set, the generation before it is restored. A renewal of any
+     * later request is left alone. The statistics the start dropped are read again when needed.
+     *
+     * @param int $generation the generation the start set
+     * @return bool whether it was taken back
+     */
+    public static function undo_user_question_stats_renewal(int $generation): bool {
+        $cache = attempt_cache::cache();
+        if ($generation <= 0 || (int) $cache->get(self::STATS_GENERATION_KEY) !== $generation) {
+            return false;
+        }
+        $cache->set(self::STATS_GENERATION_KEY, $generation - 1);
+        return true;
     }
 
     /** @var string Issue #82: the question is played in this scale. */

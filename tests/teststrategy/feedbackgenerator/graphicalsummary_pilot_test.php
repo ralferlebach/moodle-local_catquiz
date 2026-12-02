@@ -51,13 +51,15 @@ final class graphicalsummary_pilot_test extends advanced_testcase {
      * The generator, with a progress that reports question 14 as a pilot played before the flag existed.
      *
      * @param array $pilotids
+     * @param bool $historical the progress rebuilt from the stored history after the retention (#159)
      * @return graphicalsummary
      */
-    private function generator(array $pilotids = []): graphicalsummary {
+    private function generator(array $pilotids = [], bool $historical = false): graphicalsummary {
         $progress = $this->getMockBuilder(progress::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['get_played_pilot_questions', 'get_quiz_settings', 'get_attemptid'])
+            ->onlyMethods(['get_played_pilot_questions', 'get_quiz_settings', 'get_attemptid', 'is_historical'])
             ->getMock();
+        $progress->method('is_historical')->willReturn($historical);
         $progress->method('get_played_pilot_questions')
             ->willReturn(array_fill_keys($pilotids, (object) ['is_pilot' => true]));
         $progress->method('get_quiz_settings')->willReturn((object) [
@@ -138,5 +140,30 @@ final class graphicalsummary_pilot_test extends advanced_testcase {
         $this->assertStringNotContainsString('0.50', $pilot[1], 'No ability for a pilot item.');
         $this->assertMatchesRegularExpression('~<td[^>]*catquiz-col-number[^>]*>3</td>~', $html, 'Numbers as in the chart.');
         $this->assertDoesNotMatchRegularExpression('~<td[^>]*catquiz-col-number[^>]*>4</td>~', $html);
+    }
+
+    /**
+     * Issue #159 (re-audit 01.12.2026 evening): without the working state - after the retention, the progress rebuilt
+     * from the stored history - a row whose status the history does not hold stays unknown: not "no pilot", not counted,
+     * marked as unknown; nothing is computed anew. A row with its flag keeps it.
+     */
+    public function test_without_the_working_state_an_unresolved_row_stays_unknown(): void {
+        $this->resetAfterTest();
+        $flags = self::call($this->generator([14], true), 'pilot_flags', [self::rows()]);
+        $this->assertSame([false, true, false, null], $flags, 'The progress of before is not asked.');
+
+        [$chartrows] = graphicalsummary::without_pilots(self::rows(), $flags, []);
+        $this->assertSame([11, 13, 14], array_column($chartrows, 'id'), 'Its stored ability stays in the history.');
+        foreach ([false, true] as $teacher) {
+            $html = self::call($this->generator([], true), 'render_table', [self::rows(), false, $flags, $teacher]);
+            $this->assertSame(1, substr_count($html, 'sr-only catquiz-pilot-unknown'));
+            $this->assertStringContainsString(get_string('feedback_table_pilotunknown', 'local_catquiz'), $html);
+            $this->assertMatchesRegularExpression('~<td[^>]*catquiz-col-number[^>]*>2</td>~', $html);
+            $this->assertDoesNotMatchRegularExpression(
+                '~<td[^>]*catquiz-col-number[^>]*>3</td>~',
+                $html,
+                'The unknown row was counted.'
+            );
+        }
     }
 }

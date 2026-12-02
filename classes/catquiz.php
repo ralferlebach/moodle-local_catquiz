@@ -1137,8 +1137,12 @@ class catquiz {
         );
          [, $from, $where, $params] = self::get_sql_for_stat_base_request([], [$contextid]);
 
+        // Issue #157 (audit of the call sites, 01.12.2026): every answer step once. Joined with the items, a step came
+        // once per item of its question in the scales - a question in two sibling scales, or an item of the same scale
+        // in another context (a copied context), counted twice and triggered the recalculation too early. The model
+        // input keeps one answer per attempt and question (model_responses::db_to_modelinput()).
         $sql = "
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT qas.id)
         FROM $from
         JOIN {question} q
             ON qa.questionid = q.id

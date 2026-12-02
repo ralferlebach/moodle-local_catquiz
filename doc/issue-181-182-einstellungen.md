@@ -31,12 +31,24 @@ Unverändert:
 **API:**
 - `\local_catquiz\local\population_policy::effective()` liefert `['enabled' => bool, 'threshold' => int,
   'source' => config|default|default-invalid]`.
-- Ein Lauf liest die Policy einmal in seinen Kontext (`population_policy`, `catquiz_handler`). Der Lauf entscheidet
-  danach, auch wenn die Einstellung währenddessen geändert wird.
+- **Anfrage, nicht Versuch (Wortlaut korrigiert 02.12.2026):** Jede Anfrage eines Versuchs (eine Frage, eine Antwort)
+  liest die Policies einmal in ihren Kontext (`population_policy`, `catquiz_handler`) und entscheidet danach, auch wenn
+  die Einstellung währenddessen geändert wird. Ein Versuch kann deshalb über mehrere Policies laufen; die Provenienz
+  hält fest, ab welcher Antwort welche galt.
 - **Provenienz je Versuch (01.12.2026):** Der Kopf des Fortschritts (`progress`) speichert unter `policies` die
   Policies, nach denen der Versuch lief: `[{fromanswer, since, policy: {population: {enabled, threshold, source},
   timepenalty: {enabled, days, source}}}]`. Ein neuer Eintrag entsteht nur, wenn sich eine Policy gegenüber dem letzten
-  ändert; `fromanswer` ist die Zahl der Antworten bis dahin. Ein Versuch ohne Einträge stammt von vor dieser Version.
+  ändert; `fromanswer` ist die Zahl der Antworten bis dahin.
+- **Dauerhaft (02.12.2026):** Beim Abschluss übernimmt der Finalizer die Einträge in das Ergebnis des CAT-Versuchs
+  (`local_catquiz_attempts.json`, Schlüssel `policies`: `entries`, `dropped`). Es bleibt, wenn die Retention den
+  Arbeitsstand löscht (#177), und steht im Datenschutz-Export (`result`) und im CSV-Export eines Versuchs (Spalte
+  `policies`, z. B. `0:population=50(default),timepenalty=10d(config)|2:population=off(config),…`).
+  API: `\local_catquiz\local\attempt\attempt_policies::of($catattemptid)` liefert `status` (`recorded`/`unknown`),
+  `source` (`attempt`/`progress`), `entries`, `dropped`.
+- **Unbekannt:** Ein Versuch ohne Einträge (vor 1.3.2/2026120103 bzw. 1.2.2/2026120102, oder Arbeitsstand ohne Kopie
+  gelöscht) ist `unknown`. „Unbekannt“ wird nie als Policy gelesen, weder als „aus“ noch als Standard.
+- **Budget (#177):** höchstens `progress::POLICY_ENTRIES` = 16 Einträge im Arbeitsstand: der erste und die letzten.
+  Was dazwischen wegfällt, zählt `policiesdropped` (im Export `+n dropped`).
 - Für das Lab: Fehlt die Klasse, ist die Engine älter. Dann gilt 50; „unbekannt“ bedeutet nicht „aus“.
 
 **Nicht umgesetzt:**
@@ -90,7 +102,23 @@ Andere Pönalen, Exposure, Pilot, „schon gespielt“, Timeout und IRT bleiben 
   (`strategyscore_scale_state_test::test_the_time_penalty_factor_is_applied_once`: Faktor 0,25 gegen 1,0 ergibt genau
   das Verhältnis 0,25).
 
-**Nicht umgesetzt:** Goldens vollständiger Auswahlfolgen aller sechs Strategien mit neutralem Faktor (E2E).
+**Goldens (02.12.2026):** `cold_warm_selection_test::test_policy_goldens`.
+- Zwei Versuche einer Person nacheinander, der zweite mit dem ersten als Historie.
+- Strategien: FASTEST, BALANCED, ALLSUBS, LOWESTSUB, HIGHESTSUB, RELSUBS und CLASSIC.
+- Varianten:
+  - `default`: Population nicht gesetzt = 50, Zeitpönale 10 Tage;
+  - `penalty0`, `population0`;
+  - `crowd`, `crowd400`, `crowd0`, `crowd1`: eine Person ohne eigene Fähigkeit in einer Skala mit 60 anderen
+    (Mittel 1,5); Mindestgröße nicht gesetzt, 400, aus, 1 mit einer einzigen anderen Person.
+- Fixture `tests/fixtures/policy_goldens.json`, auf beiden Linien inhaltsgleich.
+- Vorversion: `default` und die `crowd`-Varianten wurden auch mit der Engine vor #181/#182 aufgenommen
+  (1.3: a4daff7 / 2026113001 auf 5.2, 1.2: a687404 / 2026113000 auf 4.5). Sie sind mit dieser Version gleich (#181
+  DoD01).
+- `penalty0` scheiterte dort mit DivisionByZeroError (RED #182), außer bei BALANCED ohne Pilotfragen und bei CLASSIC.
+- Bei neutraler Zeitpönale weichen die Folgen ab, außer bei BALANCED ohne Pilotfragen und bei CLASSIC. Das ist der
+  beabsichtigte Wegfall des Faktors.
+- **Befund:** Die Population der Fixture ändert in keiner Strategie die Auswahlfolge, vor und nach #181 gleich
+  (`crowd400` = `crowd0` = `crowd`). Die Ursache ist nicht geklärt.
 
 ## English summary
 
@@ -102,3 +130,4 @@ Andere Pönalen, Exposure, Pilot, „schon gespielt“, Timeout und IRT bleiben 
 - Only finite abilities count, in the first-question selector and in the re-estimation alike.
 - Each attempt keeps the policies it ran with in its progress head (`policies`); a change adds an entry.
 - The time penalty factor is applied exactly once by each of the six strategies' scores.
+- Goldens of seven strategies x seven variants, the same on both lines; `default` equals the engine before.

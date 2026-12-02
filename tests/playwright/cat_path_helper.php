@@ -19,7 +19,9 @@
  *
  *   --state --cmid=N --username=U   JSON: the last attempt of the person at the activity - state, stop code, slots,
  *                                   distinct questions, questions answered, result status and validity, grade,
- *                                   completion state, CAT attempts and finalisation, completion events
+ *                                   completion state, CAT attempts and finalisation, completion events; the result
+ *                                   rows of the global scale and of the primary scales, and the standard error of the
+ *                                   global scale computed here in closed form (2PL) from the answers (#163/#174)
  *   --break-items                   the item parameters of the site disappear (kept in the data directory): the
  *                                   next selection fails - a real technical error, as in the adapter's replay
  *   --restore-items                 puts them back
@@ -104,9 +106,82 @@ if ($options['state']) {
             'completionevents' => $events,
             'grade' => $grade === null ? null : (float) $grade,
             'completion' => (int) $completion->completionstate,
-        ];
+        ] + catpath_results($cat ?: null);
     }
     echo json_encode($state) . "\n";
     exit(0);
 }
 cli_error('Nothing to do: --state, --break-items or --restore-items.');
+
+/**
+ * The result rows of the global scale and of the primary scales of a CAT attempt, the standard error of the global scale
+ * in the snapshot, and its reference: 1 / sqrt(sum of a^2 P (1 - P)) over the answered questions with a fraction, pilots
+ * left out, with the active parameters of the attempt's context in the global scale and its subscales - at the ability
+ * of the result row (engine #163 DoD3/CI, #174 DoD3).
+ *
+ * @param stdClass|null $cat local_catquiz_attempts
+ * @return array
+ */
+function catpath_results(?stdClass $cat): array {
+    global $DB;
+    if (!$cat) {
+        return ['root' => null, 'primaries' => []];
+    }
+    $rootid = (int) $cat->scaleid;
+    $rows = $DB->get_records('local_catquiz_personparams', ['attemptid' => $cat->id], 'id');
+    $row = fn(stdClass $r): array => [
+        'scaleid' => (int) $r->catscaleid, 'ability' => $r->ability === null ? null : (float) $r->ability,
+        'se' => $r->standarderror === null ? null : (float) $r->standarderror, 'n' => $r->n === null ? null : (int) $r->n,
+        'isvalid' => (int) $r->isvalid, 'isprimary' => (int) $r->isprimary, 'source' => $r->resultsource,
+    ];
+    $root = null;
+    $primaries = [];
+    foreach ($rows as $r) {
+        if ((int) $r->catscaleid === $rootid) {
+            $root = $row($r);
+        }
+        if ((int) $r->isprimary === 1) {
+            $primaries[] = $row($r);
+        }
+    }
+    $snapshot = json_decode((string) $cat->json, true);
+    $reference = null;
+    $progress = \local_catquiz\teststrategy\progress::load_for_reading((int) $cat->id);
+    if ($root !== null && $root['ability'] !== null && $progress) {
+        $scales = [$rootid, ...\local_catquiz\catscale::get_subscale_ids($rootid)];
+        [$insql, $params] = $DB->get_in_or_equal($scales, SQL_PARAMS_NAMED);
+        $params['contextid'] = (int) $cat->contextid;
+        $parameters = [];
+        $models = [];
+        foreach (
+            $DB->get_records_sql("SELECT p.id, i.componentid, p.difficulty, p.discrimination, p.model
+                                         FROM {local_catquiz_items} i
+                                         JOIN {local_catquiz_itemparams} p ON p.id = i.activeparamid
+                                        WHERE i.contextid = :contextid AND i.componentname = 'question'
+                                          AND i.catscaleid $insql
+                                     ORDER BY p.id", $params) as $p
+        ) {
+            $parameters[(int) $p->componentid] ??= [(float) $p->difficulty, (float) $p->discrimination];
+            $models[$p->model] = true;
+        }
+        $played = $progress->get_playedquestions();
+        $information = 0.0;
+        foreach ($progress->get_user_responses() as $questionid => $response) {
+            if (
+                !empty($played[$questionid]->is_pilot) || !isset($parameters[$questionid])
+                    || !is_numeric($response['fraction'] ?? null)
+            ) {
+                continue;
+            }
+            [$b, $a] = $parameters[$questionid];
+            $prob = 1 / (1 + exp(-$a * ($root['ability'] - $b)));
+            $information += $a ** 2 * $prob * (1 - $prob);
+        }
+        $reference = array_keys($models) === ['raschbirnbaum'] ? 1 / sqrt(max(10 ** -6, $information)) : null;
+    }
+    return [
+        'root' => $root, 'primaries' => $primaries,
+        'snapshotse' => isset($snapshot['se'][$rootid]) ? (float) $snapshot['se'][$rootid] : null,
+        'sereference' => $reference,
+    ];
+}

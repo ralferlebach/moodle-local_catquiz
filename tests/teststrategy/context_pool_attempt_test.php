@@ -498,15 +498,45 @@ final class context_pool_attempt_test extends advanced_testcase {
             if ($i === 1) {
                 set_config('population_minimum', 0, 'local_catquiz');
             }
+            if ($i === 2) {
+                // Issue #182 AK04: the time penalty is switched off during the attempt.
+                set_config('time_penalty_threshold', 0, 'local_catquiz');
+            }
         });
         $this->resetDebugging();
 
         $policies = $this->progress($run['attemptid'])->get_policies();
-        $this->assertCount(2, $policies, json_encode($policies));
+        $this->assertCount(3, $policies, json_encode($policies));
         $this->assertSame(0, $policies[0]['fromanswer']);
         $this->assertSame(['enabled' => true, 'threshold' => 50, 'source' => 'default'], $policies[0]['policy']['population']);
         $this->assertSame(['enabled' => true, 'days' => 10, 'source' => 'config'], $policies[0]['policy']['timepenalty']);
         $this->assertSame(2, $policies[1]['fromanswer'], 'The change holds from the third question on.');
         $this->assertSame(['enabled' => false, 'threshold' => 0, 'source' => 'config'], $policies[1]['policy']['population']);
+        $this->assertSame(3, $policies[2]['fromanswer'], 'The time penalty is off from the fourth question on.');
+        $this->assertSame(['enabled' => false, 'days' => 0, 'source' => 'config'], $policies[2]['policy']['timepenalty']);
+        $this->assertSame($policies[1]['policy']['population'], $policies[2]['policy']['population']);
+
+        // AK04: they outlive the working state. The attempt ends, its result keeps them; the retention removes the
+        // working state; the export names them.
+        global $DB;
+        $catattemptid = (int) progress::get_cat_attempt_id($run['attemptid'], 'mod_adaptivequiz');
+        $running = \local_catquiz\local\attempt\attempt_policies::of($catattemptid);
+        $this->assertSame(['recorded', 'progress'], [$running['status'], $running['source']]);
+        $DB->update_record('adaptivequiz_attempt', (object) ['id' => $run['attemptid'], 'attemptstate' => 'complete',
+            'timefinished' => time()]);
+        $this->assertTrue(attempt_finalizer::finalize($run['attemptid'], time()));
+        $DB->delete_records('local_catquiz_progress', ['attemptid' => $catattemptid]);
+        if ($DB->get_manager()->table_exists('local_catquiz_progress_steps')) {
+            $DB->delete_records('local_catquiz_progress_steps', ['catattemptid' => $catattemptid]);
+        }
+        $kept = \local_catquiz\local\attempt\attempt_policies::of($catattemptid);
+        $this->assertSame(['recorded', 'attempt'], [$kept['status'], $kept['source']]);
+        $this->assertSame(json_decode(json_encode($policies), true), $kept['entries']);
+        $row = \local_catquiz\local\attempt\attempt_export::rows($run['attemptid'])[0];
+        $this->assertSame(
+            '0:population=50(default),timepenalty=10d(config)|2:population=off(config),timepenalty=10d(config)'
+                . '|3:population=off(config),timepenalty=off(config)',
+            $row['policies']
+        );
     }
 }

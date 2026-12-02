@@ -65,6 +65,16 @@ final class pool_revision {
     public static int $locktimeout = 10;
 
     /**
+     * Test seam (issue #180, re-audit 01.12.2026 evening): takes the lock of the tokens instead of the lock factory,
+     * as fn(int $timeout): ?\core\lock\lock|false - a test lets a first attempt time out.
+     * @var \Closure|null
+     */
+    public static ?\Closure $locker = null;
+
+    /** @var array Counters of bump() (issue #180): tokens written late under the lock, written without it. */
+    public static array $bumpstats = ['locked' => 0, 'relocked' => 0, 'unlocked' => 0];
+
+    /**
      * The revision of the pools of a scale in a CAT context.
      *
      * @param int $contextid
@@ -101,7 +111,7 @@ final class pool_revision {
      */
     private static function create_missing(array $keys): array {
         $cache = self::cache();
-        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', self::$locktimeout);
+        $lock = self::lock();
         if (!$lock) {
             $tokens = $cache->get_many($keys);
             if (in_array(false, $tokens, true) || count($tokens) < count($keys)) {
@@ -302,14 +312,48 @@ final class pool_revision {
         if (!$tokens) {
             return;
         }
-        $lock = \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', self::$locktimeout);
-        try {
-            self::cache()->set_many($tokens);
-        } finally {
-            if ($lock) {
+        $lock = self::lock();
+        if ($lock) {
+            try {
+                self::cache()->set_many($tokens);
+                self::$bumpstats['locked']++;
+            } finally {
                 $lock->release();
             }
+            return;
         }
+        // Issue #180 (re-audit 01.12.2026 evening): without the lock in time the change is still written - it must
+        // never be lost. But create_missing() may be holding the lock right now, having read these keys as missing: its
+        // write would then replace the token of this change with one of its own, and a pool built from the data before
+        // the change could stay reachable under it. So the tokens are written once more under the lock, after the
+        // holder is done: no later create_missing() writes a key that is present. Only when the lock is not had a
+        // second time does the change stand on the unlocked write alone; that is counted and reported.
+        self::cache()->set_many($tokens);
+        $lock = self::lock();
+        if ($lock) {
+            try {
+                self::cache()->set_many($tokens);
+                self::$bumpstats['relocked']++;
+            } finally {
+                $lock->release();
+            }
+            return;
+        }
+        self::$bumpstats['unlocked']++;
+        $names = implode(',', array_keys($tokens));
+        debugging('local_catquiz: pool revisions changed without their lock (issue #180): ' . $names, DEBUG_DEVELOPER);
+    }
+
+    /**
+     * The lock of the tokens, or false when it is not had in time.
+     *
+     * @return \core\lock\lock|false
+     */
+    private static function lock() {
+        if (self::$locker !== null) {
+            return (self::$locker)(self::$locktimeout);
+        }
+        return \core\lock\lock_config::get_lock_factory('local_catquiz')->get_lock('runtimepoolrevision', self::$locktimeout);
     }
 
     /**

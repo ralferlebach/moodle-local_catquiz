@@ -1,0 +1,1282 @@
+{
+    "1:crowd": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        }
+    ],
+    "1:crowd0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        }
+    ],
+    "1:crowd1": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        }
+    ],
+    "1:crowd400": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        }
+    ],
+    "1:default": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMB03-04",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB04-04",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMC07-17",
+                "SIMC05-07",
+                "SIMC07-18",
+                "SIMC10-03"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "1:penalty0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        },
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        }
+    ],
+    "1:population0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMB03-06",
+                "SIMB02-07",
+                "SIMC10-01",
+                "SIMC10-09",
+                "SIMC10-00",
+                "SIMC10-12",
+                "SIMB04-08",
+                "SIMC05-17",
+                "SIMC07-15"
+            ],
+            "status": "stoptargetprecision"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMB03-04",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB04-04",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMC07-17",
+                "SIMC05-07",
+                "SIMC07-18",
+                "SIMC10-03"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:crowd": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:crowd0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:crowd1": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:crowd400": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:default": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:penalty0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "2:population0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:crowd": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:crowd0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:crowd1": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:crowd400": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:default": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-08",
+                "SIMB02-18",
+                "SIMB02-00",
+                "SIMC03-15",
+                "SIMC03-11",
+                "SIMC03-09",
+                "SIMC02-03",
+                "SIMC03-13",
+                "SIMB02-02",
+                "SIMB02-14",
+                "SIMB02-15",
+                "SIMC03-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:penalty0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "3:population0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMA04-17",
+                "SIMA04-18",
+                "SIMB02-05",
+                "SIMB03-10",
+                "SIMB02-03",
+                "SIMB03-04",
+                "SIMB03-06",
+                "SIMB02-08",
+                "SIMC02-18",
+                "SIMC01-01",
+                "SIMC01-00"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-08",
+                "SIMB02-18",
+                "SIMB02-00",
+                "SIMC03-15",
+                "SIMC03-11",
+                "SIMC03-09",
+                "SIMC02-03",
+                "SIMC03-13",
+                "SIMB02-02",
+                "SIMB02-14",
+                "SIMB02-15",
+                "SIMC03-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:crowd": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:crowd0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:crowd1": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:crowd400": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:default": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMB04-09",
+                "SIMB04-08",
+                "SIMC05-11",
+                "SIMC05-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:penalty0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "4:population0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC05-17",
+                "SIMC05-03",
+                "SIMC09-13",
+                "SIMC10-12"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMB04-09",
+                "SIMB04-08",
+                "SIMC05-11",
+                "SIMC05-12"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:crowd": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:crowd0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:crowd1": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:crowd400": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:default": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-08",
+                "SIMC03-12",
+                "SIMB02-19",
+                "SIMC08-14",
+                "SIMC10-09"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:penalty0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "5:population0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13",
+                "SIMC06-10"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-08",
+                "SIMC03-12",
+                "SIMB02-19",
+                "SIMC08-14",
+                "SIMC10-09"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:crowd": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:crowd0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:crowd1": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:crowd400": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:default": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:penalty0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "7:population0": [
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA01-00",
+                "SIMA01-01",
+                "SIMA01-02",
+                "SIMA01-03",
+                "SIMA01-04",
+                "SIMA01-05",
+                "SIMA01-06",
+                "SIMA01-07",
+                "SIMA01-08",
+                "SIMA01-09",
+                "SIMA01-10",
+                "SIMA01-11"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:crowd": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:crowd0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:crowd1": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:crowd400": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:default": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMB04-09",
+                "SIMB04-08",
+                "SIMC10-12",
+                "SIMB04-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:penalty0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ],
+    "8:population0": [
+        {
+            "labels": [
+                "SIMB01-18",
+                "SIMC09-11",
+                "SIMC03-13",
+                "SIMC04-03",
+                "SIMC04-17",
+                "SIMC04-01",
+                "SIMC04-04",
+                "SIMC04-00",
+                "SIMC06-14",
+                "SIMC06-17",
+                "SIMC06-04",
+                "SIMC09-13"
+            ],
+            "status": "reachedmaximumquestions"
+        },
+        {
+            "labels": [
+                "SIMA04-17",
+                "SIMC08-08",
+                "SIMC02-03",
+                "SIMB02-12",
+                "SIMB04-03",
+                "SIMB02-07",
+                "SIMB04-06",
+                "SIMB04-05",
+                "SIMB04-09",
+                "SIMB04-08",
+                "SIMC10-12",
+                "SIMB04-10"
+            ],
+            "status": "reachedmaximumquestions"
+        }
+    ]
+}

@@ -54,7 +54,7 @@ final class attempt_export {
     public const COLUMNS = [
         'attemptid', 'userid', 'testid', 'timecreated', 'timefinished', 'attemptstate', 'lifecycle', 'stopreason',
         'resultstatus', 'resultvalid', 'resultreason', 'questionsattempted',
-        'questionslots', 'duplicateslots', 'answeredquestions', 'answeredproductive',
+        'questionslots', 'duplicateslots', 'answeredquestions', 'answeredproductive', 'policies',
         'scaleid', 'scalename', 'isprimary', 'ability', 'standarderror', 'n', 'fraction', 'isvalid', 'validationstatus',
     ];
 
@@ -109,6 +109,10 @@ final class attempt_export {
         ];
         $catattemptid = catquiz::get_cat_attempt_id($adaptiveattemptid, 'mod_adaptivequiz');
         $base += self::question_counts((int) $attempt->uniqueid, $catattemptid);
+        // Issues #181/#182 AK04: the policies the attempt ran with, or unknown.
+        $base['policies'] = attempt_policies::summary(
+            $catattemptid === null ? ['status' => attempt_policies::UNKNOWN] : attempt_policies::of($catattemptid)
+        );
         $empty = array_fill_keys(array_slice(self::COLUMNS, count($base)), '');
 
         $results = $catattemptid === null ? [] : personparam_repository::get_for_attempt($catattemptid);
