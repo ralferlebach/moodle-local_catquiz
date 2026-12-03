@@ -30,10 +30,15 @@ use Exception;
 use local_catquiz\catcalc;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
+use local_catquiz\event\numeric_fallback_applied;
+use local_catquiz\local\monitoring\numeric_notice;
+use local_catquiz\local\monitoring\timeline;
 use local_catquiz\local\model\model_item_param_list;
+use local_catquiz\local\model\model_raschmodel;
+use local_catquiz\local\population_policy;
 use local_catquiz\local\model\model_responses;
 use local_catquiz\local\result;
-use local_catquiz\local\status;
+use local_catquiz\local\result\personparam_repository;
 use local_catquiz\teststrategy\preselect_task;
 use local_catquiz\teststrategy\progress;
 use moodle_exception;
@@ -51,10 +56,14 @@ class updatepersonability extends preselect_task {
      *
      * If we have at least that many abilities, we can use them to calculate a mean.
      * Otherwise, we fallback to a default ability of 0.
+     * Since issue #181 the setting decides (population_policy); this is its default.
      *
      * @var int
      */
-    const NUM_ESTIMATION_THRESHOLD = 50;
+    const NUM_ESTIMATION_THRESHOLD = population_policy::DEFAULT_MINIMUM;
+
+    /** @var array CAT attempt ids by host attempt and component, looked up once (issue #164). */
+    private array $catattemptids = [];
 
     /**
      *
@@ -133,6 +142,11 @@ class updatepersonability extends preselect_task {
     private ?float $sdability = null;
 
     /**
+     * @var array|null The finite past abilities of this run - one population for mean and spread (issue #167).
+     */
+    private ?array $pastabilities = null;
+
+    /**
      * Stores the responses array with the last response flipped.
      *
      * @var array
@@ -163,6 +177,7 @@ class updatepersonability extends preselect_task {
     public function run(array &$context): result {
         $this->progress = $context['progress'];
         $this->context = $context;
+        $this->pastabilities = null;
 
         // If we do not know the answer to the last question, we do not have to
         // update the person ability. Also, pilot questions should not be used
@@ -192,25 +207,32 @@ class updatepersonability extends preselect_task {
         $this->parentability = $this->get_initial_ability();
         $this->initialse = $this->set_initial_standarderror();
         $this->parentse = $this->initialse;
+        if (timeline::enabled()) {
+            // Issue #181 DoD01 (re-audit 02.12.2026): the start and the spread of the estimation, in the trace. An own
+            // ability is the person's value - only its source is noted, not the value.
+            $own = $this->ability_was_calculated($this->context['catscaleid'], false);
+            timeline::note('prior_source', $own ? 'own' : ($this->meanability !== null ? 'population' : 'default'));
+            if (!$own) {
+                timeline::note('prior_mean', (float) $this->parentability);
+                timeline::note('prior_sd', (float) $this->initialse);
+            }
+            timeline::note('population_n', $this->pastabilities === null ? null : count($this->pastabilities));
+        }
 
         $catscaleid = $this->progress->get_last_question()->catscaleid;
         $this->scalestoupdate = array_reverse(
             [$catscaleid, ...catscale::get_ancestors($catscaleid)]
         );
-        try {
-            $index = 0;
-            foreach ($this->scalestoupdate as $scale) {
-                $isancestor = $scale != $catscaleid;
-                $parentscale = $index == 0 ? null : $this->scalestoupdate[$index - 1];
-                $index++;
-                $context = $this->updateability($context, $scale, $isancestor, $parentscale);
-            }
-        } catch (\Exception $e) {
-            if ($e->getMessage() === status::ABORT_PERSONABILITY_NOT_CHANGED) {
-                return result::err(status::ABORT_PERSONABILITY_NOT_CHANGED);
-            } else {
-                throw $e;
-            }
+        // Issue #64: an unchanged ability does not end the test. The handler that turned an exception
+        // with the message ABORT_PERSONABILITY_NOT_CHANGED into that status was removed: nothing throws it,
+        // and a stable estimate is a matter of the precision checks (filterbystandarderror). The status
+        // itself stays defined for attempts stored with it and for the adapter's mapping.
+        $index = 0;
+        foreach ($this->scalestoupdate as $scale) {
+            $isancestor = $scale != $catscaleid;
+            $parentscale = $index == 0 ? null : $this->scalestoupdate[$index - 1];
+            $index++;
+            $context = $this->updateability($context, $scale, $isancestor, $parentscale);
         }
 
         return result::ok($context);
@@ -228,8 +250,6 @@ class updatepersonability extends preselect_task {
      *
      */
     private function updateability(array $context, int $catscaleid, $isancestor = false, $parentscale = null) {
-        global $CFG;
-
         $startvalue = $context['person_ability'][$catscaleid] ?? $this->parentability;
         if ($parentscale && $this->ability_was_calculated($parentscale)) {
             $startvalue = $this->parentability;
@@ -258,27 +278,27 @@ class updatepersonability extends preselect_task {
             $message = sprintf(
                 'Can not update ability for scale %d in context %d: %s',
                 $catscaleid,
-                catscale::get_context_id($catscaleid),
+                (int) ($this->context['contextid'] ?? 0) ?: catscale::get_context_id($catscaleid),
                 $e->getMessage()
             );
             throw new Exception($message);
         }
 
-        if (is_nan($updatedability)) {
-            // In a production environment, we can use fallback values. However,
-            // during development we want to see when we get unexpected values.
-            if ($CFG->debug > 0) {
-                throw new moodle_exception('error', 'local_catquiz');
-            }
-            // If we already have an ability, just continue with that one and do not update it.
-            // Otherwise, use 0 as default value.
+        if (!is_finite($updatedability)) {
+            // Issue #106: NaN and INF alike. The previous ability is kept - or 0, when there is none - and
+            // the fallback is reported as an event, in development as in production, instead of silently
+            // or by an exception that only development saw.
+            $previous = $context['person_ability'][$catscaleid] ?? null;
+            $keep = is_numeric($previous) && is_finite((float) $previous);
             $context['skip_reason'] = 'abilityisnan';
-            if (!is_nan($context['person_ability'][$catscaleid])) {
-                return $context;
-            } else {
-                $context['person_ability'][$catscaleid] = 0;
-                return $context;
-            }
+            $context['person_ability'][$catscaleid] = $keep ? (float) $previous : 0;
+            numeric_notice::report(numeric_fallback_applied::ABILITY_NOT_FINITE, [
+                'catscaleid' => $catscaleid,
+                'n' => is_countable($this->arrayresponses) ? count($this->arrayresponses) : 0,
+                'value' => (float) $updatedability,
+                'kept' => $keep ? 'previous' : 'zero',
+            ]);
+            return $context;
         }
 
         if ($this->ability_was_calculated($catscaleid)) {
@@ -339,6 +359,12 @@ class updatepersonability extends preselect_task {
                 );
 
                 $this->progress->set_ability($ability, $scale);
+                /* Re-audit "ab #147" (#163, end of an attempt): the running estimate of the step as well. Without it,
+                   the standard error of this subscale was computed later in the step at its earlier ability, while
+                   the progress - and with it the result of the attempt - kept the new one: a standard error that
+                   did not belong to the reported ability (1.73 instead of 1.57 for one answer). The next step read
+                   the new ability anyway, from the person parameters below. */
+                $context['person_ability'][$scale] = $ability;
                 $this->update_person_param($scale, $ability);
             }
         }
@@ -383,7 +409,9 @@ class updatepersonability extends preselect_task {
             return $this->itemparamlists[$catscaleid];
         }
 
-        $catscalecontext = catscale::get_context_id($catscaleid);
+        // Issue #157: the parameters of the CAT context the attempt plays in - the context of the pool its questions
+        // came from -, not the context the scale has now. They differ after the scale moved to another context.
+        $catscalecontext = (int) ($this->context['contextid'] ?? 0) ?: catscale::get_context_id($catscaleid);
         $catscaleids = [
             $catscaleid,
             ...catscale::get_subscale_ids($catscaleid),
@@ -404,12 +432,35 @@ class updatepersonability extends preselect_task {
      *
      */
     protected function update_person_param(int $catscaleid, float $updatedability): void {
-        catquiz::update_person_param(
-            $this->context['userid'],
-            catscale::get_context_id($catscaleid),
+        // Issue #157 (T10): the estimate belongs to the CAT context of the attempt, where it is read again.
+        // Issue #164: it is an intermediate estimate of the running attempt - filed as provisional under the CAT
+        // attempt, read again only by this attempt, never a start value or peer value of anybody.
+        personparam_repository::save_provisional(
+            (int) $this->context['userid'],
+            (int) ($this->context['contextid'] ?? 0) ?: catscale::get_context_id($catscaleid),
             $catscaleid,
-            $updatedability
+            $updatedability,
+            $this->running_cat_attempt_id()
         );
+    }
+
+    /**
+     * The CAT attempt (local_catquiz_attempts.id) of the running attempt, looked up once per request.
+     *
+     * @return int|null
+     */
+    protected function running_cat_attempt_id(): ?int {
+        if (empty($this->context['attemptid'])) {
+            return null;
+        }
+        $key = (int) $this->context['attemptid'] . '|' . ($this->context['component'] ?? 'mod_adaptivequiz');
+        if (!array_key_exists($key, $this->catattemptids)) {
+            $this->catattemptids[$key] = catquiz::get_cat_attempt_id(
+                (int) $this->context['attemptid'],
+                $this->context['component'] ?? 'mod_adaptivequiz'
+            );
+        }
+        return $this->catattemptids[$key];
     }
 
     /**
@@ -423,8 +474,9 @@ class updatepersonability extends preselect_task {
             return $this->context['person_ability'][$this->context['catscaleid']];
         }
 
-        // If we already have more than 50 abilities for this test, get the mean from there.
-        if ($mean = $this->calculate_mean_from_past_attempts()) {
+        // If the test has enough abilities (population_policy, issue #181; 50 by default), the mean of them.
+        // A mean of exactly 0.0 is a mean too.
+        if (($mean = $this->calculate_mean_from_past_attempts()) !== null) {
             $this->meanability = $mean;
             return $mean;
         }
@@ -494,18 +546,35 @@ class updatepersonability extends preselect_task {
      * @return ?float
      */
     private function calculate_mean_from_past_attempts() {
-        $existingabilities = $this->get_existing_personparams();
-        if (count($existingabilities) < self::NUM_ESTIMATION_THRESHOLD) {
+        // Issue #181: the minimum population is a setting (population_policy); 0 switches it off - the population is
+        // not read, the mean falls back (0) as below the minimum.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            return null;
+        }
+        $existingabilities = $this->get_finite_past_abilities();
+        if (!population_policy::suffices($policy, count($existingabilities))) {
             return null;
         }
 
-        $sum = 0.0;
-        foreach ($existingabilities as $pp) {
-            $sum += floatval($pp->ability);
-        }
-        $mean = $sum / count($existingabilities);
+        $mean = array_sum($existingabilities) / count($existingabilities);
         $this->meanability = $mean;
         return $mean;
+    }
+
+    /**
+     * The abilities of past attempts that are numbers, NaN and infinities left out (issue #116).
+     *
+     * @return float[]
+     */
+    private function get_finite_past_abilities(): array {
+        // Issue #167: mean and spread are taken from the same population, read once per run.
+        if ($this->pastabilities !== null) {
+            return $this->pastabilities;
+        }
+        // Issue #181 AK02: the rule of finite values is the one of the first question selector too.
+        $this->pastabilities = population_policy::finite_abilities($this->get_existing_personparams());
+        return $this->pastabilities;
     }
 
     /**
@@ -513,19 +582,36 @@ class updatepersonability extends preselect_task {
      * @return ?float
      */
     private function calculate_sd_from_past_attempts() {
-        $existingabilities = $this->get_existing_personparams();
+        // Issue #181: switched off - the default spread, the population is not read.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            return 1.0;
+        }
+        $existingabilities = $this->get_finite_past_abilities();
 
-        if (count($existingabilities) < self::NUM_ESTIMATION_THRESHOLD) {
+        // Too few - or, after leaving out what is not a number, none at all: the default spread.
+        if (!population_policy::suffices($policy, count($existingabilities))) {
             return 1.0;
         }
 
-        $mean = $this->meanability ?? calculate_mean_from_past_attempts() ?? 0.0;
+        // This called a global function of the same name, which does not exist.
+        $mean = $this->meanability ?? $this->calculate_mean_from_past_attempts() ?? 0.0;
 
         $sum = 0.0;
-        foreach ($existingabilities as $pp) {
-            $sum += floatval(($pp->ability - $mean) ** 2);
+        foreach ($existingabilities as $ability) {
+            $sum += ($ability - $mean) ** 2;
         }
         $sd = sqrt($sum / count($existingabilities));
+        if (model_raschmodel::sanitize_trusted_region_sd($sd) > $sd) {
+            // Issue #116: e.g. every past ability the same. Kept as it is - the estimator raises the
+            // spread to its minimum - but made visible, without any person's value: an event, issue #106.
+            numeric_notice::report(numeric_fallback_applied::NO_SPREAD, [
+                'catscaleid' => (int) ($this->context['catscaleid'] ?? 0),
+                'n' => count($existingabilities),
+                'mean' => (float) $mean,
+                'sd' => (float) $sd,
+            ]);
+        }
         $this->sdability = $sd;
         return $sd;
     }

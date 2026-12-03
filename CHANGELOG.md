@@ -1,5 +1,1648 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026120300, 03.12.2026; Re-Audit vom 02.12.2026)
+
+Ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120300 und `adaptivequizcatmodel_catquiz` 2026120300. Der
+numerische IRT-Kern ist unverändert.
+
+- **#180 AK2:** Eine Änderung der Pool-Revisionen, die eventuell nicht hängen geblieben ist (Sperre zweimal nicht
+  erhalten, eine Erzeugung kann den ungesperrten Wert überschrieben haben; oder der Store nimmt die Tokens nicht an),
+  schreibt die Adhoc-Task `task\pool_revision_rebump` unter der Sperre mit neuen Tokens nach - bis es hält. Die Antwort
+  von `set_many()` wird gelesen; eine nicht angenommene Erzeugung wird gezählt (`createfailed`), ohne Fehler.
+- **#180 AK4:** Miss-Grund ohne Revisionsdatensatz heißt `cold_or_expired` statt `cold`: der Datensatz läuft mit dem Pool
+  ab, ein erster Bau und ein echter TTL-Ablauf sind nicht unterscheidbar.
+- **#180 AK3:** Test zur Isolation des Personen-Overlays (`tests/local/pool/person_overlay_test.php`).
+- **#157:** Der Aufrufstellen-Audit erfasst auch die indirekten Leser des Laufzeitpools (21 Stellen,
+  `reader:`-Schlüssel). Kalibriereingabe und Zuordnungsregel: nicht Gegenstand von #157, unverändert.
+- **#178:** `cancel_expired_attempts_race_test` prüft Note und Abschluss (gültiges Ergebnis) einmalig und idempotent.
+- **#161 AK10 entbehrliche Ladungen:** `strategy::check_item_params()` lud für jede gewählte Skala die Liste ihres
+  ganzen Teilbaums, nur um zu prüfen, ob sie leer ist. Gemessen: 48 ms eines warmen, 145 ms eines kalten Schritts bei 2.500
+  Items. Jetzt kommen die tiefsten Skalen zuerst. Hat eine Skala aktive Parameter, haben auch ihre Vorfahren welche: Im
+  einen CAT-Kontext des Versuchs wird deren Liste dafür nicht mehr geladen. Dieselbe Entscheidung, dieselbe Reihenfolge der
+  verworfenen Skalen. Test `check_item_params_test` mit Gegenprobe gegen das vollständige Laden.
+- **#161/#177 Messwerkzeuge (Matrix 6.1):**
+  - `strategy` misst `check_item_params`, `check_break` und `check_page_reload` als eigene Spannen; ohne Spur kostet das nichts.
+  - `benchmark_attempts.php --notimelimit`: kein Zeitlimit des Tests und Ablauf-Policy `none`.
+  - Bei `--spanbytes` werden die Bytes des Progress im Sitzungs-Cache gemessen (`cachebytes`, `timeline::measures_bytes()`).
+  - `measure_single_flight_wave.php` läuft auch auf einer Engine vor Single-Flight (A/B).
+- **#179 Leser und Aufbewahrung:** Ein ersetzter Pool, der aus Schonfrist oder Budget fällt, wird nicht mehr
+  gelöscht. Er wird mit der Marke `catscale::REPLACED` überschrieben; der Datei-Store schreibt dabei atomar über
+  `rename()`. Damit wird keine Datei unter einem Leser entfernt, auch nicht nach mehr als 60 s oder 8 Änderungen. Der
+  Leser liest die Marke als Fehltreffer.
+  - Scheitert die Marke oder der Datensatz, gibt es eine Meldung und einen Zähler (`catscale::$revisionstats`). Die
+    Marke wird beim nächsten Wechsel erneut versucht.
+  - `cli/measure_cache_purge_race.php`: neue Rolle `definitionpurger`, Optionen `--grace`/`--budget`, Angabe von
+    Store und `asyncpurge`.
+  - Messung auf der isolierten 4.5-Site, Doku §5.
+- **#181 DoD01/02:** Neuer `population_effect_test` auf einem flachen Pool (alle Items in der Wurzelskala). Fälle
+  0/1/25/50/400 mit n−1/n/n+1, Streuung 0 und eigenem früherem Wert.
+  - Die Spur (`timeline`, nur bei eingeschalteter Spur) hält fest, was Erstauswahl und Schätzung benutzt haben:
+    Quelle, Mittelwert, SE bzw. Streuung, Zahl der Personen. Eigene Werte der Person werden nur als Quelle notiert.
+  - Goldens in `tests/fixtures/population_effect_goldens.json`.
+  - `timeline::note()` prüft zuerst, ob eine Spanne offen ist; ohne Spur liest es nicht einmal den Schalter.
+  - Die Doku korrigiert die Aussage zum Lab-Guard.
+- **#159:** Zeilen der Historie im Format vor dem 14.10.2026 tragen kein Pilot-Kennzeichen. Die Seite las es aus dem
+  Progress; nach dem Cleanup zeigte sie diese Zeilen als „unbekannt“. Die Retention behält es jetzt für diese Zeilen
+  (`retention_pilots`, kopiert, nicht berechnet). Die gespeicherten Zeilen bleiben unverändert.
+- **#159:** `historical_feedback_cleanup_test` hält Kopf- und Schritt-IDs vor und nach dem Cleanup fest und prüft:
+  - Host- und CAT-Versuch bleiben unverändert;
+  - der Fall „alte Historie (#152), alter Progress (#177), keine Frageverwendung“.
+
+  Mit `CATQUIZ_EVIDENCE_DIR` schreibt er die Zeilen als Beleg.
+
+## 1.2.2 (2026120200, 02.12.2026; Re-Audit vom 01.12.2026 abends)
+
+Re-Audit vom 01.12.2026 abends, ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120200 und
+`adaptivequizcatmodel_catquiz` 2026120200. Der numerische Kern ist unverändert.
+
+- **#181/#182 – dauerhafte Provenienz:**
+  - `attempt_policies` hält die Policies eines Versuchs im Ergebnis (`local_catquiz_attempts.json`). Sie bleiben nach
+    dem Löschen von Kopf und Schritten (Retention) lesbar.
+  - Fehlt der Eintrag, heißt das „unbekannt“; heutige Einstellungen werden nicht als damalige rekonstruiert.
+  - Der Export zeigt sie in der Spalte `policies`.
+  - Budget im Kopf: 16 Einträge, verworfene werden gezählt (`policiesdropped`).
+  - Goldens von sieben Strategien (mit CLASSIC) × sieben Policy-Varianten (`tests/fixtures/policy_goldens.json`),
+    auf beiden Linien gleich.
+- **#180:**
+  - `pool_revision::bump()` schreibt nach einem Timeout der Sperre unter der Sperre erneut.
+  - `create_missing()` verwendet dieselbe Sperre.
+  - Test: Eine Änderung geht nie an eine gleichzeitige Erzeugung verloren.
+- **#179:**
+  - Der Datensatz der Revisionen wird geprüft: nur Schlüssel des eigenen Scopes, Zeiten als Zahlen.
+  - Vorher beendete eine Zeit ohne Zahl das Laden des Pools mit einem `TypeError`. Ein fremder Schlüssel hätte den
+    Pool eines anderen Scopes gelöscht.
+  - Neu: Budget je Scope in Bytes (Test) und `cli/measure_cache_purge_race.php` (Leser gegen Purge des Kerns und
+    gegen Änderungen, echte Prozesse).
+  - Inventar der Stores in `doc/issue-179-cache-wettlauf.md` §4.
+- **#157 – statischer Audit aller Aufrufstellen:**
+  - `tests/local/pool/call_site_audit_test.php` mit Manifest `tests/fixtures/issue157_call_sites.json`. Eine neue
+    Stelle macht ihn rot, bis sie eingeordnet ist.
+  - Befunde, behoben:
+    - `testenvironment::get_num_items_for_test()` zählte die Items aller Kontexte;
+    - `get_sql_for_new_responses()` zählte einen Antwortschritt je Item seiner Frage.
+- **#159:**
+  - Ohne Arbeitsstand (nach Retention) bleibt eine ungeklärte Zeile der Verlaufstabelle „unbekannt“. Sie wird als „?“
+    gezeigt und nicht nummeriert.
+  - Vorher wurde sie „kein Pilot“.
+- **#163:**
+  - `standard_error_trace_test` hält den Standardfehler je Schritt aus dem Verlauf (`progress_steps`), dazu Snapshot
+    und Ergebniszeilen von CLASSIC, FASTEST und RELSUBS fest (`tests/fixtures/se_trace_golden.json`).
+  - Gegenüberstellung vor/nach 2026102408 in `doc/issue-163-se-vergleich.md`.
+- **#174:**
+  - `global_scale_invariant_test::test_the_stored_forms_against_their_golden` deckt die LTI-Formen 13/17,
+    `no_stored_result` leer und nicht leer sowie die alten JSON-Formen ab (`tests/fixtures/root_result_golden.json`).
+    Lesen schreibt nichts.
+  - Die echte Kette mit Wurzel und Primärskala getrennt prüft der Adapter.
+- **Adapter #13:** `catscale::user_question_stats_generation()` und `undo_user_question_stats_renewal()` für die
+  Kompensation eines zurückgerollten Starts.
+- **Partner:** `mod_adaptivequiz` 2026120200, `adaptivequizcatmodel_catquiz` 2026120200. Push-Reihenfolge: Host, Adapter, dann
+  diese Version.
+
+## 1.2.2 (2026120102, 01.12.2026; Re-Audit vom 01.12.2026)
+
+Re-Audit vom 01.12.2026: #181 und #182 vervollständigt. Der numerische Kern ist unverändert.
+
+- **#181:**
+  - **Endlich-Regel:** Der Auswahlpfad der ersten Frage zählt und mittelt nur gesetzte, numerische und endliche
+    Fähigkeiten (`population_policy::finite_abilities()`), wie die Neuschätzung. Vorher konnten NaN oder INF die
+    Mindestgröße erfüllen und den Mittelwert verderben.
+  - **Grenzen:** höchstens 6 Ziffern (`PATTERN`). Längere Werte gelten als ungültig, im Formular wie in
+    `effective()`.
+  - **Provenienz je Versuch:** Der Kopf des Fortschritts hält unter `policies` die Policies des Versuchs. Eine Änderung
+    während des Versuchs ergibt einen neuen Eintrag ab der Antwortzahl.
+  - **Tests:**
+    - der echte `firstquestionselector` auf Zeilen der Datenbank (49/50/51, 1 mit 0/1, 25 mit 24/25/26, aus);
+    - NaN/INF im Auswahlpfad;
+    - Population ohne Streuung;
+    - eigene Werte unabhängig von der Policy;
+    - Grenzen;
+    - Provenienz.
+- **#182:**
+  - **Grenzen:** höchstens 5 Ziffern.
+  - **Tests:**
+    - die Formel bitgenau wie vorher bei 1/10/30 Tagen und mehreren Abständen;
+    - ein alter Faktor wird neu geschrieben;
+    - genau einmal angewandt in FASTEST, Pilotpfad von BALANCED und den vier gewichteten Strategien (Verhältnis
+      0,25).
+  - Die Analyse der Verbraucher steht in `doc/issue-181-182-einstellungen.md`.
+- **Partner:** `mod_adaptivequiz` 2026120100 (#27 Lebenszyklus, #29 Kosten je Slot). Der Host wird vor dieser Version
+  gepusht.
+- **Offen:**
+  - #181 AK05, der Guard des Labs (eigenes Repo);
+  - E2E CLASSIC/adaptiv;
+  - Goldens vollständiger Auswahlfolgen aller sechs Strategien.
+
+## 1.2.2 (2026120100, 01.12.2026; Re-Audit vom 30.11.2026 abends)
+
+Re-Audit vom 30.11.2026 abends: #180 §3, #179 Lebensdauer, #157 „unbekannt“, #181, #182. Der numerische Kern ist
+unverändert.
+
+- **#180:**
+  - Ändert sich die Revision während des Ladens, wird der Pool nicht mehr zurückgegeben. Er wird unter dem Schlüssel
+    von jetzt neu geladen, höchstens 3-mal, sonst kommt `poolunstable`.
+  - Nach einem Sperr-Timeout gilt der Schlüssel von jetzt.
+  - Der Rückgabewert von `set()` zählt: Veröffentlichung und Eintrag der Revision nur bei Erfolg, auch bei Ausnahmen
+    des Stores.
+  - Fehlende Revisions-Token werden ohne ihre Sperre nicht geschrieben (`locktimeout`). Schreiber nehmen dieselbe
+    Sperre.
+  - Zeilen der Abfrage (`queryrows`) und Fehler der Lock-Factory stehen in den Zählern.
+  - 5 neue Tests, davon 3 mit echten Prozessen.
+- **#179:** Ersetzte Pools werden nach Lebensdauer aufbewahrt: 60 s nach der Ersetzung, höchstens 8 je Pool. Bisher
+  galt „zwei Revisionen“. Dazu ein Modelltest des Moments zwischen `file_exists()` und `fopen()`, ein Prozess-Test mit
+  drei Änderungen und ein Test von Budget und Ablauf.
+- **#157:** Ein Verweis, der nicht auflöst, ergibt im Verlauf `paramstate = unknown` und `pilot = null`, nicht mehr
+  Pilot. Das Diagramm nimmt dann die gespielten Pilotfragen des Fortschritts.
+- **#181:** Neue Einstellung `population_minimum`: Standard 50, 0 schaltet ab. API `population_policy::effective()`;
+  die Policy des Laufs steht im Kontext. `doc/issue-181-182-einstellungen.md` (neu).
+- **#182:** `time_penalty_threshold` 0 ist erlaubt und ergibt den Faktor genau 1,0, ohne die Historie zu lesen. Nicht
+  gesetzt sind es 10 Tage (vorher eine Division durch null). API `time_penalty_policy::effective()`.
+- Neue Sprachstrings: `poolunstable`, `population_minimum_name`, `population_minimum_desc`. Kein Schemawechsel.
+
+## 1.2.2 (2026113000, 30.11.2026)
+
+Nacharbeit zum Nacharbeitsauftrag vom 30.11.2026: P0 #180, #179, #178 AK04/AK05, #157. Der numerische Kern ist
+unverändert.
+
+- **#180, ein Loader je Pool (Single-flight)** (`doc/issue-180-single-flight.md`, neu):
+  - Ein fehlender Laufzeitpool wird je Pool und Revision einmal gebaut, egal wie viele Requests ihn gleichzeitig
+    verfehlen. Dafür gibt es eine Sperre je Pool-Scope (keine globale).
+  - Unter der Sperre werden Schlüssel und Cache neu gelesen.
+  - Die Revision wird vor und nach dem Laden verglichen; ändert sie sich dazwischen, wird nicht veröffentlicht.
+  - Ein Fehler oder ein Sperr-Timeout veröffentlicht nichts und gibt nie einen leeren Pool.
+  - Fehlende Revisions-Token werden einmal für alle unter einer Sperre geschrieben. Der Cache `runtimepoolrevision`
+    hat keine Static-Acceleration mehr.
+  - Messpunkte: `catscale::$poolstats` und der Span `pool:single_flight` (Scope, Revision, Grund des Fehltreffers,
+    Wartezeit, zweiter Blick, Ladevorgänge, veröffentlicht, Zeilen, Bytes). `pool:query` ist aufgeteilt in Ausführung
+    und Hydrierung.
+  - Neuer Test `pool_single_flight_test`, 11 Fälle mit echten Prozessen (2 und 30, zwei TTL-Wellen, drei Scopes
+    nebeneinander, Fehler, Revision während des Ladens, Timeout, Leser alter Revisionen, Isolation, fehlende
+    Revisions-Token). Er steht in der
+    Pflichtliste; die CI legt die Zähler als JSON in die Evidenz. 6 Zahntests je Linie.
+- **#179:**
+  - Die Aufbewahrung der vorigen Revision läuft unter der Sperre des Scopes.
+  - Die Isolation des geteilten Pools wird immer geprüft, nicht nur bei einem Treffer
+    (`runtime_pool_test::test_concurrent_attempts_of_several_persons`).
+  - Neu: `cli/invalidate_runtime_pools.php` für die selektive Invalidierung beim Deployment. Es setzt nur neue
+    Revisionen und leert keine Sitzung, keinen Fortschritt und keinen anderen Kontext (auch #157).
+- **#178 AK04/AK05** (`doc/issue-178-ablaufpolicy.md`):
+  - Der Task liest die Policy und schließt den Versuch unter der Sperre der Einstellungen des Tests. Ein Schreiber
+    kommt davor oder nach dem Commit, nie dazwischen. Hält ein Schreiber die Sperre, bleibt der Versuch für den nächsten
+    Lauf.
+  - `set_for_activity()` leert den Cache vor der Freigabe der Sperre.
+  - Die Log-Zeilen `kept`/`unlimited` nennen die IDs der Versuche (höchstens 20 je Entscheidung). Sie zählen nur, was
+    die Policy vom Beginn des Laufs entschieden hat.
+  - 3 neue Tests, davon 2 mit zwei echten Prozessen; 3 Zahntests je Linie.
+- **#157:** `history_completion::items()` (Rückfall des Verlaufs auf die Fragennutzung) liest die Parameter über den
+  Join des Pools und wählt wie der Pool. Ein älterer Pilot verdrängt nicht mehr das neuere Item mit Parametern, und
+  fremde Parameter erscheinen nicht mehr. Test mit 8 Fällen, 5 rot gegen den Push-Stand; 4 Zahntests je Linie.
+- Neuer Sprachstring `locktimeout`; die Ausnahme der Sperre der Einstellungen nutzt ihn jetzt auch (vorher ein
+  fehlender String im Kern).
+- Kein Schemawechsel. Die Cache-Definition `runtimepoolrevision` hat sich geändert, daher eine neue Version.
+
+## 1.2.2 (2026112802, 28.11.2026)
+
+Nacharbeit zum Re-Audit vom 28.11.2026 morgens.
+
+- **#178 AK02–05, Ablaufpolicy offener Versuche** (`doc/issue-178-ablaufpolicy.md`):
+  - Unter der Sperre liest der Task die Policy neu. Hat das Lab inzwischen `none` oder eine längere Grenze gesetzt,
+    bleibt der Versuch offen. Vorher galt die Policy vom Beginn des Laufs.
+  - Abschluss und Engine-Status laufen in einer Transaktion. Ein Fehler darin lässt den Versuch offen; der nächste Lauf
+    schließt ihn.
+  - `expiry_policy::set_for_activity()` überschreibt keine unlesbaren Einstellungen mehr, meldet eine Aktivität ohne
+    Einstellungen und schreibt unter einer Sperre alle Zeilen oder keine.
+  - Speichern der Aktivität im Formular behält die Policy des Labs. Vorher war sie danach weg.
+  - Log: `kept`/`unlimited` je Aktivität mit Quelle der Grenze; Fehler mit Klasse und Code statt Meldung.
+  - 6 neue Tests, rot gegen den Push-Stand; 8 Zahntests je Linie rot.
+- **#179, Cache und gleichzeitige Leser** (`doc/issue-179-cache-wettlauf.md`, neu):
+  - Der Pool der vorigen Revision bleibt; gelöscht wird erst der zwei Revisionen zurück. Vorher konnte ein Request,
+    der den alten Pool gerade öffnete, ihn verlieren (4.5: Warnung von `fopen()`).
+  - Test `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it` spielt Leser und Schreiber
+    Schritt für Schritt auf dem Datei-Cache nach, rot gegen den Push-Stand; 2 Zahntests je Linie.
+- **#157:** Der Zähler unbrauchbarer Items der Skalenverwaltung nutzt denselben Join wie der Pool. Vorher zählte ein
+  Parameter eines anderen Items, Kontexts oder einer anderen Frage mit. Test mit 4 Fällen, 4 Zahntests.
+- **CI:**
+  - Partner-Versionen auf Host 2026112801 (1.3) bzw. 2026112800 (1.2).
+  - `catscale_hierarchy_index_test` stand doppelt in der Pflichtliste; jetzt einmal. `ci_evidence.py` meldet einen
+    doppelten Eintrag als Fehler, mit Selbsttest.
+- Kein Schemawechsel. Das Format des Eintrags `last_<pool>` im Cache `runtimepool` ist jetzt eine Liste; der alte Wert
+  wird gelesen.
+
+
+## 1.2.2 (2026112800, 28.11.2026)
+
+CI-Fix und #177-Nachtrag aus dem Re-Audit vom 28.11.2026.
+
+- **CI 1.2, Lauf 46070366143:** `runtime_pool_test`, „concurrent attempts of several persons“, rot auf PHP 8.3/PostgreSQL.
+  - Meldung: `fopen(…/local_catquiz_catscales/…/hierarchy-….cache): Failed to open stream`.
+  - Ursache: `dataapi::get_all_catscales()` löschte beim Neuaufbau der Skalenliste den Index der Hierarchie, während
+    ein anderer Request ihn las. Der Datei-Cache von Moodle prüft erst die Existenz und öffnet dann; dazwischen war die
+    Datei weg.
+  - Jetzt trägt der Index den Fingerabdruck der Liste, aus der er gebaut wurde (IDs und Eltern), und wird nur neu
+    gebaut, wenn die Liste abweicht. Gelöscht wird nichts mehr.
+  - Test `catscale_hierarchy_index_test` (Pflichtliste), rot gegen den alten Stand. Der Konkurrenztest lief 10-mal
+    grün je Linie; die ursprüngliche Flakiness ist lokal nicht reproduziert.
+- **#177, Fehlschlag in einem offenen neueren Slot:**
+  - `catquiz::get_last_finished_step_of_question()` bestimmt zuerst den neuesten Slot der Frage und dann dessen
+    letzten fertigen Schritt.
+  - Vorher lieferte sie den fertigen Schritt eines älteren Slots, wenn der neuere noch offen war. Der Fehlschlag galt
+    dann als bekannt und ging verloren.
+  - Ohne fertigen Schritt nennt das Ereignis Slot und Question-Attempt ausdrücklich (`slot`, `questionattemptid`).
+    Der Schritt bleibt leer.
+  - Test `test_a_failure_in_a_pending_newer_slot_belongs_to_that_slot`, rot gegen den alten Stand; 2 Zahntests je
+    Linie.
+- **Entwicklungsumgebung:**
+  - phpcs läuft im Moodle-Baum wie die CI (`tools/phpcs-tree.sh`), als pre-commit-Hook in allen Repositories.
+  - Pakete werden nur nach grünem Preflight für genau die Commits gebaut (Host #28).
+- Kein Schemawechsel.
+
+## 1.2.2 (2026112703, 27.11.2026 abends)
+
+Nacharbeit zum Re-Audit vom 27.11.2026 abends (Push-Stand 2026112703/2026112702) und die neuen P0-Issues.
+Belege: `doc/re-audit-2026-11-27-abend-nachweise.md` (Arbeitspaket) und das Nachweis-ZIP.
+
+- **#177 P0 – Fehlschläge:**
+  - `mark_lastquestion_failed()` erkennt einen Fehlschlag (aufgegeben; Reload nach Zeitablauf) an dem Schritt, den er
+    in der Usage hinterlässt.
+  - Ohne Schritt gilt der Schlüssel `failed:<Frage>:<letzter Slot>`; es wird kein Schritt erfunden.
+  - Ein Fehlschlag wird einmal aufgenommen, auch bei Wiederholung, nach einem Absturz vor dem CAT-Commit und wenn der
+    reguläre Pfad denselben Aufgabe-Schritt sieht. Vorher entstanden dabei zusätzliche `later`-Ereignisse.
+  - Antwortvertrag mit allen Fällen und dem Wortlaut der Entscheidung 8: `doc/issue-177-antwortvertrag.md`.
+- **#178 – Ablaufpolicy:**
+  - `local\attempt\expiry_policy`: Policy des Tests (`none` oder Sekunden, vom Lab gesetzt), Zeitlimit des Tests ×
+    1,5, sonst der Standard der Site.
+  - Standard der Site nicht gesetzt: 24 h (vorher 0, also nie). Eine Einheit, die das Formular nicht kennt, ist kein
+    Limit (vorher Sekunden).
+  - `cancel_expired_attempts` schließt unter der Sperre der Itemadministration des Hosts und liest den Versuch neu.
+  - Den Engine-Status „durch Zeitlimit geschlossen“ setzt der Task nur für einen Versuch, den er selbst geschlossen
+    hat. Vorher überschrieb er das Ende eines regulär abgeschlossenen.
+  - Jede Entscheidung wird ohne Nutzerdaten protokolliert. Dokument: `doc/issue-178-ablaufpolicy.md`.
+- **#176, #157, #177:** Die Vertragsdokumente sind versioniert (`.gitignore`-Ausnahme, Entscheidung 15 vom 27.11.):
+  `ci-evidenzkette.md` mit Abgleich der Läufe vom 27.11., `issue-157-aufrufstellen.md`, `issue-177-datenmodell.md`,
+  `issue-177-antwortvertrag.md`, `issue-178-ablaufpolicy.md`.
+- **Partner:** mod_adaptivequiz 2026112700 (Host #27: Reset nach Generation, Frageseite nur für den eigenen Versuch).
+  Push-Reihenfolge: zuerst Host, dann Engine.
+- Kein Schemawechsel, kein Upgrade-Schritt.
+
+## 1.2.2 (2026112702, 27.11.2026)
+
+Nacharbeit zum Critical-Friend-Re-Audit vom 27.11.2026 (Push-Stand 2026112701/2026112700). Messung und Belege:
+`doc/re-audit-2026-11-27-nachweise.md`, Belege im Nachweis-ZIP.
+
+- **#177 P0 – Identität einer Antwort (Mehrfachslots):**
+  - Eine Antwort wird an ihrem Schritt der Usage erkannt, nicht an der Frage.
+  - Dieselbe Frage in einem weiteren Slot (technisches Duplikat des Hosts) und ein späterer Schritt desselben Slots
+    (manuelle Bewertung) werden als neues Ereignis `later` protokolliert, mit Usage/Slot/Question-Attempt/Schritt,
+    aber nicht gezählt. Es zählt weiter die erste verarbeitete Antwort (Entscheidung 8).
+  - Bisher ging eine solche Antwort spurlos verloren.
+  - Ein Schritt wird einmal aufgenommen, auch nach Reload, zweitem Submit oder Absturz vor dem CAT-Commit.
+  - **Fachkorrektur:** `mark_lastquestion_failed()` überschreibt eine vorhandene Antwort nicht mehr (Reload einer
+    erneut ausgegebenen, schon beantworteten Frage). Bisher zählte die erste Antwort danach als falsch.
+  - Replay, Kopfzähler (`counts.later`), Prüf-CLI, Rückweg und `stored_structure()` kennen die späteren Antworten.
+    Neue API: `progress::get_later_responses()`.
+  - Tests mit echter Usage:
+    - zwei Slots derselben Frage;
+    - manueller Bewertungsschritt;
+    - doppelter Schritt nach Absturz;
+    - Aufgegeben und Fehlschlag;
+    - unterbrochene Konversion (AK5).
+  - Rot gegen 2026112701/2026112700, grün danach; 11 Zahntests, alle rot ohne Schutz.
+- **#177 P1 – Messung:**
+  - Persistenz-Simulation bis 10.000 Antworten, je Speichern aufgeteilt in Ereignisse, Kopf und Sitzungs-Cache; dazu
+    Kaltladen (Zeit, Abfragen, Speicher) und Sitzungsbytes.
+  - Redo-Bytes je Span auf MariaDB (`benchmark_attempts.php --spanbytes`; `timeline::set_byte_probe()`, im Betrieb
+    aus).
+  - k6-A/B mit Web-Requests.
+  - Neu: Span `progress:cache` um das Schreiben des Sitzungs-Caches.
+  - **Ergebnis Datenbank:**
+    - WAL je Antwort konstant 5,1–6,4 KB bis 10.000 Antworten, R² ≥ 0,998.
+    - Kaltladen mit konstant 10 Abfragen.
+  - **Ergebnis Sitzungs-Cache:**
+    - Der Sitzungs-Cache serialisiert je Speichern das ganze Objekt: O(N).
+    - 9,6 ms und 1,2 MB bei 625 Antworten, 374 ms und 19,7 MB bei 10.000.
+    - Nicht geändert; Entscheidung offen (so lassen, Request-Cache, Sitzung nur mit Kopf).
+  - **MariaDB-Redo 25 → 47 KB je Schritt:** zum größeren Teil in Spans ohne eigene Schreibvorgänge (vermutlich
+    InnoDB-Hintergrund). Die schreibenden Spans wachsen von 14,8 auf 18,7 KB.
+- **#157:** Aufrufstellen-Audit `doc/issue-157-aufrufstellen.md` (nur Dokument) und drei Zahntests auf die Schranken
+  des Pools, alle rot.
+- **#176 DoD3 / #177 DoD7 – Evidence:**
+  - Ein leerer Record wird als solcher gemeldet.
+  - Selbsttests für gleiche Szenarien in einer anderen Feature-Datei und für ein Pflichtfeature, das nur in einem
+    Zweig existiert (19 statt 16).
+  - `progress_events_test` und `progress_integrity_test` sind Pflichttests (`.github/ci-required-tests.txt`).
+- Versionsname 1.2.2, auch der Catmodel-Subplugins (ohne Versionswechsel dort).
+
+## 1.2.1 (in Arbeit)
+
+- **#177 Lineare Schreiblast** (2026112700; Datenmodell und Betrieb `doc/issue-177-datenmodell.md`, Messung
+  `doc/issue-177-nachweise.md`, Belege `doc/evidence/issue-177/`, nur im ZIP).
+  - **Vorher:** Jede Antwort schrieb den ganzen Progress neu, zweimal je Request: gespielte Fragen mit 38 Feldern,
+    Antworten mit Texten, Historie. Die Schreibmenge je Antwort wuchs mit N, die Summe über den Versuch mit N².
+  - **Kopf (`local_catquiz_progress`):**
+    - nur noch Felder fester Größe (Format 3);
+    - neue Spalte `lastseq` als Versionszähler.
+  - **Ereignisse (`local_catquiz_progress_steps`, neu):**
+    - werden nur eingefügt: `shown`, `answer`, `gaveup`, `excluded`, `scalestate`;
+    - tragen die QUBA-Identitäten (Usage, Slot, Question-Attempt, Step), Item, Skala, Pilotstatus, Kalibrierung
+      (`paramid`), Bewertung, Schwierigkeit und Information;
+    - eindeutig über (CAT-Versuch, `seq`), kein Unique über die Item-ID.
+  - **Je Antwort:** 2 Ereignisse und 2 Kopf-Updates fester Größe.
+  - **Delta-Schätzungen (C):** `estimatesdelta` enthält nur geänderte Skalen als `[θ, SE, n]`, ohne künstliche Rundung.
+    Eine nicht endliche SE wird `null`, INF/NaN gibt es nie.
+  - **Textfrei (D):**
+    - Ereignisse, Kopf, laufendes Feedback und Debug-Zeilen enthalten keine `questionsummary`, `rightanswer`,
+      `responsesummary`, Titel, Labels oder Skalennamen mehr.
+    - Die Ergebnisseite holt sie gebündelt: drei Abfragen für den Verlauf, die gegebene Antwort aus der QUBA.
+    - **Fachänderung:** Eine umbenannte Skala erscheint im Verlauf mit dem neuen Namen. Zahlen, SE und Noten bleiben
+      gespeichert.
+  - **`debug_info`:** wird nicht mehr je Antwort neu geschrieben, sondern einmal beim Abschluss. Die Zeilen liegen
+    numerisch in den Ereignissen, nur mit `store_debug_info`.
+  - **Konflikt:** Hat ein anderer Request (zweites Fenster) inzwischen gespeichert, schreibt `save()` nichts und wirft
+    `progress_conflict_exception` („bitte neu laden“). Es geht nichts verloren und es wird nichts doppelt gezählt.
+  - **Einstellungen:** werden mit dem Kopf nur noch geschrieben, wenn sie sich geändert haben (erstes Speichern,
+    Änderung). Sie sind der größte Teil des Kopfs und ändern sich im Versuch nicht.
+  - **Fehlschlag:** Ein fehlgeschlagenes Speichern speichert nichts; das nächste holt es nach.
+  - **Upgrade:** legt nur Tabelle und Spalte an und schreibt nichts um. Laufende Altversuche werden beim nächsten
+    Speichern unter der Sperre in einer Transaktion umgestellt; abgeschlossene Versuche bleiben unverändert.
+  - **Rückweg und Prüfung:**
+    - `cli/progress_steps.php --check`;
+    - `--rollback [--execute]`, schreibt im Wartungsmodus ins Format 2 zurück.
+  - **Leser beider Formate über `progress::stored_structure()`:**
+    - Retention, Verlaufsvervollständigung, Debug-Export, Operator-Prüfungen, Privacy-Export.
+    - Gelöscht werden Kopf und Ereignisse zusammen: Privacy, Retention, `progress::delete()`, Adapter.
+  - **Adapter** (2026112700, Abhängigkeit): `attempt_cleanup` löscht die Ereignisse mit dem Kopf; die
+    Waisen-Inventur kennt `progress_steps_orphan`.
+  - **Tests:**
+    - `progress_events_test` (12 Tests: Rundweg, fester Kopf, Einstellungen, Textfreiheit, QUBA-Identität, Deltas,
+      Konflikt, Fehlschlag, Aufgegeben/geänderte Antwort, Altformat, Rückweg/Prüfung, Löschen); Privacy-Tests mit
+      Ereignissen;
+    - Zahntests für Konflikt, Textfreiheit, festen Kopf, Deltas, Einstellungen und Rücksetzen nach Fehlschlag: alle
+      rot ohne Schutz.
+    - Angepasste Tests lesen den Arbeitsstand über `stored_structure()`.
+  - **Messwerkzeuge:**
+    - `benchmark_attempts.php`: WAL-/Redo-Bytes, Kopf, Ereignisse und Schätzungen je Schritt;
+    - `simulate_progress_writes.php`: Persistenz bis 10.000 Antworten, alt gegen neu.
+  - **Messung (`doc/issue-177-nachweise.md`):**
+    - Linie 1.2, 4.5/MariaDB, Strategie 4, 625 Antworten: bitgleich mit dem Kontrolllauf der alten Engine;
+      Redo-Bytes 7× kleiner, Progress-Schreibmenge 155× kleiner.
+    - Linie 1.3 (gleiches `progress.php`), 5.1/PostgreSQL, 625 Antworten, sechs Strategien, jeder Lauf von derselben
+      Basis:
+      - DB-Schreibbytes 21–31× kleiner;
+      - Progress-Schreibmenge 152–160× kleiner, 4–5 MB statt 670–830 MB;
+      - Fragefolge, Fähigkeit und SE je Skala und Stopp bitgleich mit der alten Engine, auch kalt (Lesen aus Kopf und
+        Ereignissen).
+    - Persistenz bis 10.000 Antworten: rund 5 KB WAL (PostgreSQL) bzw. 10 KB Redo (MariaDB) je Antwort, gleichbleibend,
+      R² ≥ 0,999.
+    - Finaler Snapshot bei 625 Antworten: 204 KB (Baseline 311 KB).
+  - **Grenzen:**
+    - Der Sitzungs-Cache hält den Progress weiter in voller Größe, O(N) in der Sitzung.
+    - Die IRT-Neuschätzung bleibt O(N) Rechenaufwand (#161).
+    - Backup/Restore enthält wie bisher keine CAT-Nutzerdaten.
+
+- CI-Werkzeugwechsel vom 23.11.2026 (2026112300): `moodle-plugin-ci ^4` zog 4.5.12 und damit phpcs 4.0.4 und moodle-cs
+  3.9.2. Die Code-Style- und Grunt-Jobs wurden auf beiden Linien rot, ohne dass sich der Code geändert hatte.
+  - **Code-Style:** Leerzeile nach namespace-, use- und Docblock-Block (20 Dateien, phpcbf); Kommentare hinter `{`
+    stehen jetzt als erste Zeile im Block (`fileparser.php`, `catquiz_base.php`, `scaleselector.php`,
+    `item_model_override_selector.php`); `feedback_table_notrecorded` in der Sortierfolge der Sprachdateien. Nur
+    Leerzeilen, Kommentarposition und Reihenfolge, keine Logik.
+    Auf 1.2 trugen `attempt_end_cost_test` und `history_completion_test` noch die PHPUnit-10-Attribute; PHPUnit 9
+    wertet sie nicht aus, und für moodle-cs verdeckten sie die `@covers`-Angabe. Entfernt, wie in den übrigen Tests der
+    Linie.
+  - **Grunt:** `moodle-plugin-ci grunt` kopiert das Plugin weg und danach zurück; das Zurückkopieren scheiterte an den
+    schreibgeschützten Packdateien von `catquizcentralhub/client/.git` („Permission denied“). Ein Schritt vor Grunt gibt
+    nur den `.git`-Verzeichnissen des Plugins Schreibrecht (beide Workflows). Nachgestellt mit Symfony Filesystem aus
+    moodle-plugin-ci 4.5.12 als Nicht-root: ohne den Schritt rot, mit grün.
+  - Lokale Prüfung auf dieselben Versionen umgestellt (`doc/environment-setup.md` §5); `ci-partner-versions.txt` nennt
+    Host und Adapter 2026112300.
+  - `__pycache__/` ist nicht mehr versioniert (war versehentlich im lokalen Commit des Critical-Friend-Pakets, nicht im
+    ZIP und nicht auf GitHub).
+- Nachtrag #161 (Entscheidung 14), nur Dokumentation: Lastabnahme alt gegen neu, Plan `ab`, Pools 2.500 und 5.000, auf
+  5.1/PostgreSQL (1.3) und in der produktionsnahen Zelle 4.5 (1.2). Erfolgreich; Tabellen, Bewertung und Protokoll in
+  `doc/critical-friend-re-audit-2026-11-23-nachweise.md` §7, Belege unter `doc/evidence/…/last-161/` (nur im ZIP).
+
+- Critical-Friend-Re-Audit vom 23.11.2026 („CATquiz_CriticalFriend_ReAudit_2026-11-23“), Entscheidungen 12–14 vom
+  23.11.2026 (2026111717; Nachweise `doc/critical-friend-re-audit-2026-11-23-nachweise.md` und
+  `doc/evidence/critical-friend-re-audit-2026-11-23/`, nur im ZIP):
+  - **#176 Fall B:** `ci_evidence.py` mit Pflicht-Features, aber ohne `--behat-executed` meldete „All required tests
+    ran …“, obwohl nur Dateien und Tags geprüft waren. Jetzt ist das ein Befund, der Job wird rot. Selbsttest,
+    Zahntest. Gleiche Korrektur im Host (2026111707); `ci-partner-versions.txt` nennt ihn.
+  - **Ergebnisseite ohne N+1:** Der Verlauf lud für seine Slots die ganze Fragennutzung mit jeder Fragendefinition.
+    Bei 625 Antworten und kaltem Cache waren das 3.722 Abfragen und 2,0 s; jetzt eine Abfrage, 86 Abfragen und 0,7 s
+    (`graphicalsummary::slot_map_of_usage()`, `attempt_end_cost_test`).
+  - **Abschluss in Teilen:** Spans für jeden Teil des Finalisers. `benchmark_attempts.php --hostend` beendet den
+    Versuch wie die Aktivität (Fragennutzung, Ergebnis, Bewertung, Event, Finaliser). Gemessen bei 150, 625 und 2.190
+    Antworten.
+  - **Retention fail-closed:**
+    - Unlesbare gespeicherte Daten eines Versuchs halten seinen Progress, die einzige lesbare Quelle (vorher gelöscht).
+    - Ein Progress ohne `responses` wird im Protokoll benannt.
+    - Scheitert das Sichern, wird beides zurückgerollt und im nächsten Lauf wiederholt.
+    - Ein unlesbarer Progress wird weiter gelöscht und protokolliert (Entscheidung 13, bestätigt Entscheidung 10).
+    - Drei neue Tests.
+  - **#159:** Die Herkunft der Parameter in Zeilen aus QUBA ist als bekannte Grenze dokumentiert (Entscheidung 12, so
+    lassen).
+  - **#168-Matrix** alt (2026111710) gegen neu, 25/100/250/625 Antworten (nur Nachweis): Feedback-Schreibmenge
+    86,8 → 4,1 MB; Schritt p95 1.386 → 880 ms; gleiche Fragenfolge, gleiche Endfähigkeit. Der Progress wächst weiter
+    quadratisch (#177).
+
+- Performance-Re-Audit vom 22.11.2026 („CATquiz_Performance_ReAudit_2026-11-22“) (2026111715, 2026111716; Nachweise
+  `doc/performance-re-audit-2026-11-22-nachweise.md` und `doc/evidence/performance-re-audit-2026-11-22/`, nur im ZIP):
+  - **#159 – kein N+1 in der Anzeige alter Verläufe:** `history_completion` liest die Antworten aus QUBA mit einer
+    Abfrage (letzter Schritt je Slot, Frage, Version, Eintrag der Fragenbank), statt die Fragennutzung mit allen
+    Fragendefinitionen zu laden; Items, Skalennamen und Fragentitel kommen gebündelt. Ein Item einer anderen Version
+    derselben Frage gilt; eine mehrfach vergebene Frage steht an ihrem ersten Slot mit ihrer ersten Antwort.
+    Abfragen bei 0/1/25/100/625 fehlenden Zeilen von 625: 1 bzw. 9–10, vorher 3.760–5.006 (`history_completion_test`,
+    Zahntest rot).
+  - **Abschluss langer Versuche (2026111716):** Die Messung bei 2.368 Antworten ergab 20,4 s für die Finalisierung.
+    - Ursache 1: `progress::get_num_answered_productive_questions()` und `get_fraction_for_scale()` liefen je Antwort
+      durch die Liste der Skala (O(N²) je Skala), und die Ergebnisprüfung fragt je Skala und Feedbackbereich. Jetzt
+      einmal eine Menge der IDs je Aufruf (O(N)); die Zählungen sind dieselben.
+    - Ursache 2: Der Verlauf lud für jede Zeile die Fragendefinition für den Titel (kalter Cache: rund 14.000 Abfragen).
+      Jetzt eine Abfrage für alle Titel; ohne Titel bleibt das Label.
+    - Feedback am Ende bei 2.368 Antworten: 14,2 s → 1,5 s (kalt), 1,2 s (warm). `attempt_end_cost_test`, beide
+      Zahntests rot (14,9 s für sechs Zählungen über 12.000 Antworten).
+  - **#161 – Lastplan `ab`:** 1×150, 12×150 und 25×26 Versuche, kalt und warm; `next_item` je Antwortstufe
+    (1–10, 11–50, 51–100, 101–150) mit p50/p95/p99/max und dem SLO-Urteil je Lauf (Entscheidung 22.11.2026:
+    `first_item` p95 ≤ 1,5 s; `next_item` p95 ≤ 0,5 s und p99 ≤ 1,0 s bis 150 Antworten bei 12 Nutzern; längere
+    Versuche und 25 Nutzer werden berichtet, nicht geprüft). Workflow `load-k6-attempts.yml` mit Plan `ab`.
+  - Gemessen (nur Nachweis, kein Code): alt gegen neu bei 2.500 und 5.000 Kandidaten auf 5.1/PostgreSQL und in einer
+    produktionsnahen Zelle (4.5, Apache/PHP-FPM, MariaDB); Abschluss bei 150 und 625 Antworten. **Das SLO ist bei
+    12 Nutzern nicht erreicht**; mit einem Nutzer bei 2.500 Kandidaten ja, bei 5.000 nicht. #177 (Schreiblast) bleibt
+    offen und kommt als eigenes Paket.
+
+- Re-Audit vom 22.11.2026 („CATquiz_ReAudit_2026-11-22_Auslieferung_CI_Issues_Nacharbeit“) (2026111713; Nachweise
+  `doc/re-audit-2026-11-22-nacharbeit.md`, nur im ZIP; Entscheidung 22.11.: Nachweise werden nicht versioniert):
+  - **#159 – Altdaten des Verlaufs:** Die Software geht mit Verläufen um, denen Antworten fehlen oder die ganz fehlen.
+    - Ursache im laufenden Code: Eine Antwort, die ein Reload nach abgelaufener Zeit als falsch wertet
+      (`catquiz::mark_last_question_failed()`), stand im Progress und in QUBA, bekam aber nie eine Zeile im Verlauf, auch
+      vor #168 nicht. `progress::record_answer_state()` nimmt jetzt jede noch nicht erfasste Antwort auf: vor der
+      nächsten, ohne Fähigkeit, denn dazwischen wurde keine geschätzt. Zahntest rot.
+    - Anzeige beendeter Versuche (`local\attempt\history_completion`, nur lesend): Fehlende Zeilen kommen aus dem
+      Progress, solange er da ist, sonst aus den von der Retention gesicherten Zeilen, sonst aus QUBA und dem Item des
+      CAT-Kontexts (Frage, Skala, Schwierigkeit, Antwort). Sortiert wird nach Slot. Fähigkeit und Information werden nicht
+      neu geschätzt; die Tabelle zeigt „Nicht erhoben“. Ergänzte Zeilen gelten nur bei bestätigten, nutzbaren Parametern
+      als produktiv, sonst als Pilotfrage (nur für Lehrende). Gelesen wird nur, wenn Zeilen fehlen
+      (`number_of_testitems_used`).
+    - Retention (`cleanup_attempt_progress`): Sichern und Löschen laufen je Zeile in einer Transaktion. Scheitert ein
+      Schreibvorgang, wird beides zurückgerollt; der Progress bleibt, die Aufgabe nennt nur die ID und versucht es im
+      nächsten Lauf erneut. Bei einem Teilverlauf werden die fehlenden Zeilen gesichert. Ein unlesbarer Progress (vor #174
+      speicherte ein nicht endlicher Schätzwert ihn leer) wird gelöscht und mit ID protokolliert.
+    - Tests: Teilverlauf vor und nach dem Task gleich; Ergänzung aus QUBA in Slot-Reihenfolge, nur lesend; unlesbarer
+      Progress; Fehler zwischen Sichern und Löschen mit Wiederholung; Reload-Antwort im Verlauf.
+  - **#168 – Messmatrix:** Teilspannen `progress:json_encode` und `feedback:json_encode`. `cli/benchmark_attempts.php`
+    gibt je Länge (25/100/250/625, über die zehn Schritte bis zur Marke) Zeit p50/p95, CPU, SQL, Queries, DML, Speicher
+    und die Spannen von Feedback und JSON aus. Alt gegen neu auf 4.5/MariaDB, Strategie 4, je Länge ein Versuch: gleiche Ergebnisse; bei 625
+    Antworten 4,3 statt 86,2 MB Feedbackdaten, Schritt p50 867 statt 1.401 ms; den Verlauf baut jetzt der Schlussschritt
+    einmal (2,2 s bei 625). Nachweise §3.
+  - **#176 – Randfälle (DoD3):** `ci_evidence.py` zählt „gelaufen“ an den Szenarien der Datei, nicht an den Datensätzen.
+    Eine aufgezeichnete Zeile, die in diesem Stand der Datei kein Szenario ist, macht das Feature rot: Die Aufzeichnung
+    stammt dann von einem anderen Stand. Selbsttest um Abbruch, übersprungenes Pflichtszenario, gleichnamige Szenarien und
+    fremden Stand ergänzt (15 Fälle; zwei davon gegen das alte Skript rot). Der übersprungene Behat-Fall
+    (`catquiz_question_modal.feature:189`, STACK) überspringt sich selbst, wenn qtype_stack oder Maxima fehlt, und ist
+    kein Pflichtfeature.
+  - **CI – ein Lauf, eine Auslieferung:** Die Läufe vom 22.11. installierten teils die Partnerstände der vorigen
+    Auslieferung (Engine-Lauf 205 mit Adapter 9a07cca und Host 8488f74). Neu ist `.github/ci-partner-versions.txt`:
+    Darin stehen die Stände von Host und Adapter, mit denen diese Auslieferung geprüft wurde. `await_dependencies.sh`
+    wartet darauf wie auf eine Abhängigkeit (`AWAIT_PARTNERS`); festgelegte Stände eines manuellen Laufs sind
+    ausgenommen. `version.php` bleibt unverändert.
+  - **CI – Install-Matrix:** Der Upgrade-Job wartet bis zu 15 Minuten, bis Linie 1.3 über Linie 1.2 liegt
+    (`await_line_order.sh`). Lauf 44 vom 22.11. war rot, weil 1.2 vor 1.3 gepusht wurde. Selbsttests beider Skripte im
+    Lint-Job.
+- Re-Audit vom 20.11.2026 („CATquiz_GitHub_ReAudit_AKs_DoDs_CI_2026-11-20“), Entscheidungen vom 21.11.2026
+  (2026111711; Nachweise `doc/re-audit-2026-11-20-nachweise.md`, nur im ZIP):
+  - **#168 – Verlauf erst am Ende (Entscheidung 21.11.):** Der Antwortverlauf (`graphicalsummary_data`) wird nicht
+    mehr mit jeder Antwort in die Feedbackdaten geschrieben. Bisher wurden die Daten je Antwort ganz neu geschrieben,
+    und der Verlauf war ihr Großteil. Jetzt hält der Progress je Antwort nur den Zustand, den der Verlauf braucht und
+    sonst niemand hat (`progress::record_answer_state()`: Frage, Fähigkeit der Wurzelskala, Fähigkeiten der Skalen,
+    gerundet wie im Verlauf). Daraus baut `graphicalsummary` die Zeilen beim Abschluss und für die Ansicht eines
+    laufenden Versuchs. Der Kontext der Auswahl (Fähigkeiten, SE) wird weiter je Antwort gespeichert, mit gleich
+    bleibender Größe; der Abschluss durch die Aktivität braucht ihn. Zeilen eines Versuchs, der beim Update lief,
+    bleiben. Die Debug-Information (nur mit `store_debug_info`) wird weiter je Antwort geschrieben.
+    - `feedback_scope_test`: je Antwort kein Verlauf in den Daten, ein Eintrag je Antwort im Progress. Am Ende und in
+      der Ansicht sind die Zeilen gleich denen, die mit jeder Antwort gebaut wurden.
+    - Abgleich alt gegen neu auf demselben Prüfstand (4.5/MariaDB, 625 Antworten): gleiche Fragenfolge, gleicher
+      Endstand der Daten und gleiches Ergebnis. Geschrieben werden 4,1 statt 87 MB Feedbackdaten; Schritt p95 1.818 →
+      998 ms.
+    - Befund: Den größten Teil der Schreiblast macht jetzt der Progress aus, und das war schon vorher so (342 → 392 MB;
+      69 % davon sind die gespielten Fragen als volle Objekte). Er wird je Antwort ganz neu geschrieben. Das ist ein
+      Folgepunkt, siehe Nachweise §6.
+  - **#159 – Vor der Retention sichern (Entscheidung 21.11.):** `progress_retention::preserve_for_display()` übernimmt
+    vor dem Löschen des Progress, was die Ergebnisseite aus ihm liest und die gespeicherten Daten nicht haben: die
+    beantworteten Fragen mit Antwort, Skala, Schwierigkeit und Information (`retention_history`) und die Fähigkeiten
+    (`retention_abilities`). Kopiert, nicht berechnet; vollständige Daten bleiben unberührt. `progress::load_historical()`
+    liest sie. Ergebnisse ohne Antwortverlauf oder ohne Fähigkeiten zeigen nach der Retention dasselbe wie vorher.
+    - `historical_feedback_cleanup_test`: beide Fälle textgleich vor und nach dem echten Task. Zahntest: ohne den
+      Schritt beide rot. Browser `view-results` #159: alle sechs Altzustände textgleich.
+  - **Hinweis bei abgeschalteter Ausgabe (Entscheidung 21.11.: kein Hinweis):** Berichtet ein Test keine Skala, weil
+    die Ausgabe aller Skalen abgeschaltet ist, erscheint kein Hinweis mehr. Er verwies auf den Reiter „Overview“, den es
+    dann nicht gibt, und nannte ein ungültiges Ergebnis. `invalid_result_feedback_test`, Zahntest rot.
+  - **#161 – SE unabhängig von der Antwortzahl:** `model_item_param_list::filter_by_componentids()` schlägt die IDs per
+    Schlüssel nach statt mit `in_array()`. Die SE kostete bisher Pool × Antworten je Skala. Gleiches Ergebnis wie
+    vorher (`model_item_param_list_test`, Golden-Folgen und SE-Tests unverändert). SE-Spanne p95 167 → 79 ms bei 625 Antworten.
+  - **#176 – Behat-Pflichtfeatures müssen gelaufen sein:** Der Kontext `tests/behat/behat_catquiz_evidence.php`
+    schreibt mit `CATQUIZ_BEHAT_EXECUTED` jedes Szenario des Laufs mit Ergebnis. `ci_evidence.py --behat-executed`
+    prüft jedes Pflichtfeature Szenario für Szenario (jede Beispielzeile einer Outline): gelaufen und im letzten Lauf
+    bestanden, sonst rot. Ohne die Aufzeichnung ist die Evidenz rot. Selbsttest `ci_evidence_selftest.py` im Job
+    lint-php (10 Fälle; gegen das alte Skript rot).
+  - `cli/benchmark_attempts.php` misst auch die Bytes des Progress je Antwort.
+  - Playwright: `scale-feedback-editor` wartet vor dem ersten Klick auf die Seitenskripte (einmal flaky auf 4.5; die
+    Ursache ließ sich nicht nachstellen, siehe Nachweise §4).
+  - Entscheidungen vom 21./22.11.2026: `doc/entscheidungen-2026-11-21.md`; der lineare Progress (#177) folgt als
+    eigenes Paket.
+
+
+- Playwright in der CI (2026111710; Läufe vom 20.11.2026 auf 1.3 `54ffbea` und 1.2 `f2a7471`, rot in „Playwright
+  (CAT manager UI)“, je 36 von 37 grün):
+  - `chart-series` (#150) klickte auf der Feedbackseite den ersten Reiter, bevor `local_catquiz/feedback` seinen
+    Klick-Handler gebunden hatte. Bootstrap öffnete den Reiter trotzdem, sein Inhalt wurde aber nie angefordert
+    („Your Progress: loaded“, 60 s). Das Trace zeigt den Klick vor dem Start der Seitenskripte. Der CI-Runner ist
+    langsamer als die lokale Umgebung, deshalb war der Fehler dort nicht aufgefallen.
+  - Neu `support/results.ts` `scriptsReady()`: wartet auf `M.util.pending_js`, die Bedingung, auf die auch Behat
+    wartet. Genutzt in `feedbackTabs()`, in der Reiterschleife von `chart-series` und vor dem Reiter von
+    `usage-chart-test20`.
+  - Zahntest: Feedbackseite schon bei `domcontentloaded` geöffnet, wie der Runner sie erlebt. Ohne
+    `scriptsReady()` dreimal rot mit genau dem Fehler der CI, mit ihm dreimal grün. Strecke lokal auf frisch
+    aufgebauten Seiten: 5.1 und 4.5 je 37/37.
+  - Kein Produktfehler: Beim Laden ist kein Reiter aktiv, und ein Klick nach dem Laden der Skripte lädt den Inhalt.
+
+- Re-Audit „ab #147“ vom 19.11.2026 (2026111709; Nachweise `doc/re-audit-ab-147-nachweise.md`, nur im ZIP –
+  `doc/` steht in der `.gitignore`, deshalb das Wesentliche hier):
+  - **#163, Fund F1 – Kategorie einer Antwort (GRM, GGRM, PCM, GPCM):** `model_raschmodel::get_key_by_fractions()`
+    verglich den Bruch mit den auf 3 Stellen sanierten Kategorie-Schlüsseln, wie sie vorlagen. Moodle speichert einen
+    Drittel-Punkt als 0.3333333, also galt `0.333 < 0.3333333`, und die Antwort fiel in die nächste Kategorie (1/3 zählte
+    wie 2/3). Die Kategorienwahrscheinlichkeiten eines Items summierten sich dann nicht zu 1. Betroffen sind alle Brüche,
+    die auf 3 Stellen abrunden (1/3, 5/6, 4/7 …). Die Wirkung trat in der Iteminformation auf (Auswahl, SE), sobald die
+    Schlüssel mehr Stellen tragen, und überall, wo Antworten ungerundet aus `model_responses` kommen (Kalibrierung,
+    Nachberechnung). Der Antwortpfad eines laufenden Versuchs rundet auf 3 Stellen und war für die Fähigkeit nicht
+    betroffen. Jetzt werden Bruch und Schlüssel auf der Genauigkeit der Schlüssel verglichen.
+    - Test: `tests/local/model/polytomous_category_test.php` (64 Fälle gegen die geschlossene Form). Ohne Fix sind
+      36 von 64 rot.
+    - Lesend für den Betrieb: `cli/check_category_fractions.php` zählt betroffene Parameterzeilen und Antworten, ohne
+      Personen. Historische Ergebnisse bleiben unverändert.
+  - **#163, Fund F2 – SE einer Teilskala am Ende:** `updatepersonability` schätzte eine Teilskala ohne Antworten
+    beider Art mit dem Prior der Elternskala neu, setzte den Wert aber nicht in den laufenden Kontext. Die SE dieser
+    Teilskala galt daher einer früheren Fähigkeit als der gemeldeten (z. B. 1,73 statt 1,57). Behoben; die
+    Golden-Folgen aller fünf Strategien sind unverändert.
+  - **#163, Referenz und Vertrag:**
+    - `addscalestandarderror_test`: geschlossene Form für alle sieben Modelle, je bei drei Fähigkeiten.
+    - Neu `tests/teststrategy/standard_error_contract_test.php`, zum Vertrag:
+      - **Ende:** Schnappschuss und Ergebniszeile entsprechen der Neuberechnung aus der Datenbank.
+      - **Resume:** Mit leeren Caches nach jeder Antwort ist das Ergebnis bitgleich.
+      - **Stopp:** `stoptargetprecision` nur bei SE ≤ se_min; `se_max` genau dann ein Grund, wenn SE > se_max.
+    - Lesend für Altresultate: `cli/diagnose_standarderror.php` (`standard_error_audit`) vergleicht gespeicherte SE
+      mit der Definition.
+  - **#161/#166/#168, Messwerkzeuge:**
+    - k6-Plan `pool` (`run_attempt_load.sh`, Workflow-Eingabe) für den Vergleich Pool 2.500/5.000.
+    - Der k6-Bericht zeigt Teilspannen: Lock, MUC, DB, Auswahl, Feedback, Finalisierung und den Peer-Vergleich.
+    - Der Peer-Vergleich am Ende hat eine eigene Span (`finalizer:peer_comparison`).
+    - `cli/benchmark_attempts.php` zählt DML je Schritt und zeigt die Peer-Span am Ende.
+  - **Messungen (lokal, 2 CPUs; Befund, keine Bewertung):**
+    - k6-Plan `pool` auf 5.1, Pool 5.000 gegen 2.500, je 18 Läufe (150 Versuche, 13.572 Antworten), alle korrekt.
+      Zeit bis zur nächsten Frage, p95: einzeln 948 → 644 ms, 12 parallel 4.916 → 3.141 ms. Teilspannen: Pool,
+      Kandidaten, Information, Auswahl und SE wachsen mit dem Pool; Verlauf, Speichern und Sperren nicht.
+      Peer-Vergleich am Ende 12–14 ms einzeln, 53–82 ms bei 12 gleichzeitigen Enden.
+    - Befund #163/#161: Die SE-Spanne wächst mit dem Pool, weil `model_responses::get_items_for_scale()` die ganze
+      Parameterliste mit `in_array()` filtert. Nicht geändert; Vorschlag für #161.
+    - #168-Benchmark auf 4.5/MariaDB, 625 Antworten, alter Modus gegen Verlauf je Antwort: gleiche Fragenfolge,
+      gleicher Endschnappschuss. Schritt p50 1.074 → 741 ms, p95 2.275 → 1.393 ms.
+    - Befund #168: Die Schreibmenge bleibt fast gleich (86 statt 89 MB nach 625 Antworten), denn der Verlauf je
+      Antwort ist der Großteil des Schnappschusses, und der Schnappschuss wird je Antwort neu geschrieben.
+  - **Browser (Playwright), neue Geschichten:**
+    - `view-results` #166: 20 und 100 Antworten bis zum Ergebnis; der Vergleich ist im Verlauf, für die Lehrperson
+      und nach dem Verbergen der Aktivität derselbe.
+    - `view-results` #159: sechs gespeicherte Altzustände vor und nach dem echten Retention-Task, für die Person, die
+      Lehrperson und eine fremde Person.
+    - `chart-series` #150: Diagramme bei vollem, leerem, halbem und wieder vollem Pool.
+    - `usage-chart-test20` #160: Test 20 mit 17 grauen Versuchen.
+    - Helfer `tests/playwright/results_helper.php` und `support/results.ts`. Die Strecke ist auf 5.1 und 4.5 je 37/37
+      grün, ohne Retry.
+  - **Zur Entscheidung, nicht umgesetzt (Nachweise §7.2, §7.3):**
+    - #159: Ein Ergebnis, dessen Schnappschuss keinen Antwortverlauf oder keine Fähigkeiten trägt, verliert nach der
+      Retention seine Ergebnisreiter. Es erscheint keine erfundene Zahl. Eine lesende Zählung für die Produktion liegt
+      bei.
+    - Ist die Ausgabe aller Skalen abgeschaltet, verweist der Hinweis auf den Reiter „Overview“, den es dann nicht
+      gibt, und nennt „kein gültiges Ergebnis“ als Grund.
+  - **#175:** Die README trägt die Einzelheiten der ID-Listen selbst; der Verweis auf `doc/shortcode-id-lists.md` ist
+    entfernt, denn die Datei ist nicht auf GitHub.
+  - Pflichtliste der CI: 31 Tests (neu `standard_error_contract_test`, `polytomous_category_test`,
+    `category_fraction_check_test`).
+  - `personparam_readers_test` (#164) führt die neuen lesenden Werkzeuge: `standard_error_audit.php` als
+    Betreiberprüfung über alle Zeilen, `diagnose_standarderror.php` nur im Text. Ohne die Einträge war der Test rot.
+
+- Playwright in der CI (2026111708; Läufe vom 20.11.2026 auf 1.3 und 1.2, rot in „Playwright (CAT manager UI)“):
+  - `support/catpath.ts` `watchErrors()` übergeht nur das Paar „Page unloaded.“ + Abbruchfehler („TypeError: Failed
+    to fetch“). Es stammt aus Moodles `core/ajax`, wenn eine Anfrage jeder Seite (z. B.
+    `core_message_get_unsent_message`) beim Seitenwechsel abgebrochen wird; jede andere Konsolenmeldung zählt weiter.
+    Daran allein scheiterte HIGHESTSUB auf 1.3. Ebenso ausgenommen sind fehlgeschlagene Ressourcen anderer Hosts (Moodle
+    4.5 lädt MathJax von cdn.jsdelivr.net; ein langsames oder blockiertes CDN ist kein Fehler des Plugins).
+  - `nextQuestionOrEnd()` wartet während der Navigation, statt im Dokument des Augenblicks zu zählen (1.2,
+    Doppelklick: „Execution context was destroyed“). „Ende“ ist nur eine geladene Seite, die nicht `attempt.php` ist –
+    der Host leitet am Ende immer auf `attemptfinished.php` oder `view.php` um.
+  - `loginOverHttp()` verlässt zuerst die offene Seite (`about:blank`). Sonst schickten deren Skripte
+    (`core/courseformat`, `core/ajax`) ihre Anfragen mit dem Sitzungsschlüssel der vorigen Person in die Sitzung der
+    nächsten („invalidsesskey“, „EXCEPTION RAISED WHILE INIT COURSE EDITOR“; lokal auf 4.5 beobachtet).
+  - `cat-attempt-path.spec.ts` läuft ohne Retry. Der Retry einer seriellen Gruppe spielt sie von vorn, auf einer
+    Population, die der erste Durchgang verändert hat, und mit Personen, die ihren Versuch schon haben. Die Replays
+    endeten dann nach 14 statt 17 Fragen und verdeckten den eigentlichen Fehler.
+  - Fehler-Artefakt (`playwright.yml`, `moodle-plugin-ci-dev.yml`): Gesammelt werden die Verzeichnisse mit
+    `test-failed-*.png` oder `trace.zip`, nicht nur mit `error-context.md`, das Playwright 1.49 (Lockfile) nicht schreibt.
+    Bisher enthielt das Artefakt nur das Serverlog.
+  - Lokal mit dem CI-Ablauf (`CI=1`, frische Seite, Seed, ganze Suite): 5.1 und 4.5 grün.
+
+- Re-Audit 19.11.2026, Issues, CI und Lasttests (2026111707; Nachweise `doc/re-audit-2026-11-19-nachweise.md`,
+  Entscheidungen `doc/entscheidungen-2026-11-19.md`):
+  - **#168 AK2 (Fachentscheidung 19.11.2026: nur der Verlauf je Antwort):** Je Antwort rechnen nur die Generatoren mit
+    Verlaufsanteil (`graphicalsummary`, `debuginfo`; `feedbackgenerator::records_every_answer()`). Die übrigen rechnen
+    einmal am Ende – in der Auswahl, wenn sie endet (`strategy::after_error()`), im Finalizer vor der Validierung
+    (`attemptfeedback::complete_at_end()`; der Validator liest Fähigkeiten, Primärskala und SE aus dem Schnappschuss)
+    und, ohne zu speichern, wenn eine Seite einen noch nicht vervollständigten Schnappschuss anzeigt. Der Schnappschuss
+    trägt `feedbackscope` (`answer`/`end`); ältere ohne den Schlüssel gelten als vollständig. Laufende Versuche zeigen
+    Fähigkeit und SE aus dem Progress. Test `tests/teststrategy/feedback_scope_test.php` (4: Fähigkeiten, SE, Primärskala,
+    Ergebnis gleich dem alten Modus über die Naht `attemptfeedback::$everyanswer`; Anzeige speichert nichts; zweite
+    Finalisierung ändert nichts); `feedback_area_failure_test` an die Entscheidung angepasst; Messung mit
+    `cli/benchmark_attempts.php --everyanswer` (alter Modus) gegen den neuen auf demselben Code (4.5, MariaDB, 2.500
+    Items): dieselbe Fragenfolge und derselbe Schnappschuss am Ende; Schritt p95 869 → 602 ms (250 Fragen) bzw.
+    361 → 287 ms (26 Fragen), Feedback-Span p95 352 → 139 ms. Die Vervollständigung im Finalizer behält den Status des
+    CAT-Versuchs, den das Ende der Auswahl gesetzt hat (`set_final_attempt_status()`, z. B. `error`) –
+    `save_attempt_to_db()` schreibt den Status eines laufenden Versuchs; gefunden mit Adapter `stop_matrix_test` und
+    `scale_set_complete_replay_test` (Fehlerfälle), Zahntest in `feedback_scope_test`.
+  - **#173 Fund im Browser:** `export_debuginfo_pdf.php` rief `send_file()` ohne `filelib.php` – jede Anfrage endete
+    in einer Fehlerseite. Behoben; Playwright lädt das PDF (Manager) und prüft die Ablehnung (Lehrperson ohne Recht).
+  - **Host #23 AK4 (Freigabe 19.11.2026):** Einschreibung nach einem technischen Ende mit gültigem Ergebnis wie nach
+    einem regulären (`finalisation_enrolment_test::test_a_technical_end_with_a_valid_result_enrols`); im Browser
+    zeigen CSV des Versuchs (`stopreason`, `resultvalid`, `lifecycle`), Debug-PDF und Versuchsverlauf das technische
+    Ende und die Gültigkeit nebeneinander.
+  - **CI-Nachweis (P0):** `.github/scripts/ci_evidence.py` schreibt je Zelle (PHPUnit, Behat, Playwright, Last) die
+    eingebauten Commits und Versionen von Host, Adapter und Engine, Moodle, PHP und Datenbank in die Zusammenfassung
+    des Laufs und prüft gegen `.github/ci-required-tests.txt` (28 Tests) und `.github/ci-required-features.txt` (10
+    Features), dass jeder genannte Test lief, bestand und nicht übersprungen wurde – sonst ist die Zelle rot. JUnit
+    und Zusammenfassung als Artefakt.
+  - **Playwright P0 – integrierte Browserstrecke** (`tests/playwright/seed_cat_path.php`,
+    `tests/cat-attempt-path.spec.ts`, `tests/shortcode-id-lists.spec.ts`): Host, Adapter und Engine zusammen –
+    Start, Antworten, Ende für sechs Strategien mit Note und Abschluss; Reload/Zurück; Doppelklick; zweiter Tab;
+    verborgene Aktivität; Produktionslängen 13 und 17 (#174); Replays RELSUBS 17 und LOWESTSUB 16 mit
+    `scalescomplete` (#172); technischer Fehler vor und nach dem Minimum (Host #23); Zeit vom Klick bis zur lesbaren
+    Frage (Host #17) als JSON; Dialog bei `error`/`scalescomplete` mit Fokus, Beschreibung, Tastaturbestätigung und axe
+    (P1); Shortcodes über 1/3/25/100 Tests, zwei Kurse, gemischte Rechte (schließt im Zweifel), Lazy-Charts, CSV,
+    axe am Statistikblock (#175, #150); Debug-PDF (#173); keine Konsolen-/HTTP-Fehler; Smartphone-Projekt.
+  - **Testdaten Moodle 5.x:** Die Seeds (`seed.php`, `seed_cat_path.php`, `tests/load/seed_attempt_load.php`) führen
+    die Fragenbank-Migration (Ad-hoc-Aufgaben von `mod_qbank`) aus, bevor sie etwas anlegen, und legen Fragen in einer
+    Unterkategorie der Systembank an (`tests/playwright/seed_lib.php`). Vorher legte `seed.php` eine Top-Kategorie im
+    Systemkontext an, die die Migration löschte – der CAT-Manager fand auf 5.1 keine Fragen mehr (Fehler der Testdaten,
+    nicht des Plugins). `seed_attempt_load.php --pool` lädt den Composer-Autoloader der Site (der Fragen-Generator
+    braucht PHPUnit-Klassen; auf 5.x brach der Seed sonst ab). Die älteren Playwright-Geschichten melden sich wie die
+    neue Strecke über HTTP an (das Formular kam auf 4.5 mit „session has timed out“ zurück).
+  - **Last P0/P1 (k6):** `tests/load/catquiz-attempts.js`, `run_attempt_load.sh`, `attempt_load_report.py`, Workflow
+    `load-k6-attempts.yml` (manuell): eigene Testinstanz mit synthetischen Daten, Pool 2.500, Aktivitäten mit 26 und
+    150 Fragen; Plan „full“ 3 × (kalt, warm) × {1×26, 12×26, 1×150, 12×150}, danach – nur bei korrekten Läufen – 3 ×
+    25 VUs. Je Lauf Client (TTFB, Roundtrip, 5xx, Ausnahmeseiten) und Server desselben Laufs (`next_item`,
+    Lock-Wartezeit, Abfragen, Speicher, Fremdzuordnung, doppelte Slots, genau eine Finalisierung und ein
+    Abschluss-Ereignis). `seed_attempt_load.php --items=26,150 --pool=2500`; `analyse_attempt_load.php` prüft auch
+    Abschluss, Finalisierung und Ereignis.
+  - **Farbwahl im Feedback-Editor (P1 Barrierefreiheit):** Die Farbe eines Bereichs wählt wieder das sichtbare,
+    beschriftete Auswahlfeld – mit Tastatur und Screenreader bedienbar; die Farbkreise daneben sind eine Abkürzung für
+    die Maus, folgen dem Auswahlfeld und sind für assistive Technik verborgen (`amd/src/colourpicker.js`,
+    `colour_picker.mustache`, `colour_pick_circle.mustache`). Vorher war das Auswahlfeld versteckt und die Kreise
+    (`span` mit Klick, `aria-label` ohne Rolle) die einzige Bedienung – ohne Tastatur nicht erreichbar. Gefunden mit
+    axe auf den per Lazy-Wechsel geladenen Editoren einer Skala; Playwright `scale-feedback-editor.spec.ts`
+    (Tastatur, Klick, axe; die Moodle-eigenen Befunde von TinyMCE und Autocomplete sind dort benannt ausgenommen).
+  - **Lokale Läufe 20.11.2026** (5.1 und 4.5, PostgreSQL; Einzelheiten im Nachweisdokument): PHPUnit local_catquiz
+    1.548 bzw. 1.543, Adapter je 172, Host 453 bzw. 357 – grün, Pflichtlisten vollständig; Playwright 31/31 je Linie
+    plus `scale-feedback-editor`; k6 Plan „full“ 27 Läufe korrekt; Adapter-Longrun 250 und 12 × 150 OK; Behat siehe
+    Nachweisdokument §3.
+  - Doku: `doc/ergebnisvertrag-164.md` §3 bestätigt (#164 DoD5); #162 freigegeben (`doc/issue-161-27-162.md`);
+    `doc/re-audit-2026-11-19-nachweise.md`, `doc/entscheidungen-2026-11-19.md`, `doc/restarbeiten-2026-11-19.md`,
+    `doc/ergebnisvertrag-164.md` und `doc/issue-161-27-162.md` sind jetzt versioniert (an den Branch-Köpfen lesbar;
+    nicht im Release-ZIP).
+- Re-Audit 18.11.2026, Abschluss und Restarbeiten (2026111706):
+  - **#175 ID-Listen in Shortcodes:** `courseid`/`testid` (und Aliase) in `catquizstatistics` und `catquizfeedback`
+    nehmen kommagetrennte Listen (strenger Parser `local\statistics\id_list`, höchstens 100 IDs, Fehler statt stiller
+    Korrektur). ODER innerhalb eines Parameters, UND zwischen Kurs und Test; `testid` bleibt die Kursmodul-ID. Ein Block
+    je Globalskala – unterschiedliche Globalskalen werden nie zusammengerechnet. Rechte je gewähltem Test/Kurs
+    (`context_resolver::for_statistics_scope`, schließt im Zweifel), dieselbe Menge im Lazy-AJAX und im CSV-Export
+    (Endpunkt prüft neu). Tests `shortcode_id_lists_test` (45), Behat `catquiz_statistics_id_lists` (4); Doku
+    `doc/shortcode-id-lists.md`.
+  - **#146 Pool-/Attempt-Cache:** Itempools tragen eine Revision im Schlüssel (`local\pool_revision`: global, Kontext,
+    Skala, Kontext×Skala). Änderungen an Items, Parametern, Skalen, Fragen und Testeinstellungen erhöhen nur die
+    betroffenen Revisionen; kein globaler Purge mehr (auch nicht in `strategy::is_deliverable()` und beim
+    Versuchsstart). Der ersetzte Pool wird gelöscht (Zeiger `last_<schlüssel>`). Cache `runtimepool` ohne
+    Ereignisse, neu `runtimepoolrevision`. Messung `cli/measure_pool_invalidation.php`: 6 Pools × 600 Items, 20
+    Änderungen – vorher 120 Neuaufbauten / 4.729 ms / 960 Abfragen / 60.263 KB, jetzt 20 / 876 / 160 / 10.046.
+    Tests `pool_revision_test` (8), `runtime_pool_test` (Schlüssel neu); Adapter `two_attempts_one_session_test`.
+  - **#166 / #168 Peer-Vergleich und Feedback-Schreiblast:** Der Vergleich mit anderen Personen
+    (`comparetotestaverage::PEER_KEYS`) wird nicht mehr bei jeder Antwort berechnet, sondern einmal am Ende
+    (`attemptfeedback::peer_comparison_of()` aus dem Finalizer) und mit dem Versuch gespeichert; die Ergebnisseite liest
+    ihn oder berechnet ihn für einen beendeten Versuch nach. Für Versuche, die vor dem Upgrade endeten
+    (`peercomparisonatendsince`), wird nichts nachträglich gespeichert (#159). `save_attempt_to_db()` liest nur noch
+    `id, endtime`. Die Feedback-Generatoren nutzen den Progress der Auswahl, statt ihn je Generator neu zu laden
+    (300 Antworten: Feedback p95 385 → 329 ms); ein Span je Generator (`feedback:<name>`, `feedback:save`). Messung
+    `cli/benchmark_attempts.php` (siehe `doc/restarbeiten-2026-11-19.md` §5). Tests `peer_comparison_lifecycle_test`
+    (3), `feedbackgenerator_progress_test`. Testeinstellungen ohne Inhalt (`[]`) gelten als „keine Strategie“: keine
+    PHP-Warnung im Konstruktor von `attemptfeedback`, kein Peer-Vergleich (gefunden mit den Adapter-Tests, die solche
+    Tests anlegen). Mit verzögert geladenen Feedback-Reitern (`lazyfeedbacktabs`) wird der Reiter des Vergleichs aus
+    denselben Daten angeboten wie sein Inhalt (`comparetotestaverage::has_data_for()`, gespeicherter Vergleich) – sonst
+    fehlte er auf der Ergebnisseite direkt nach dem Versuch (Behat `catquiz_feedback_after_cleanup`, lazy 1).
+  - **#174:** Die Globalskala mit beantworteten Fragen, aber ohne endliche Schätzung, bekommt eine Ergebniszeile ohne
+    Wert mit dem Grund `global_scale_not_estimated` – kein erfundener Wert, kein zulässiger Wert für irgendwen.
+    `progress::set_ability()` verwirft nicht-endliche Schätzungen (vorher ließen sie `json_encode()` des ganzen
+    Progress scheitern). Tests in `global_scale_invariant_test` (21 Fälle).
+  - **#173:** Der Debug-Export zeigt die Host-Felder (Stoppcode, Ende, Ergebnisstatus/-gültigkeit/-grund/-wert) aus
+    dem Datensatz von `adaptivequiz_attempt`, getrennt vom CAT-Versuch, und eine Schema-Version (2); ältere Exporte
+    sind daran als unzuverlässig erkennbar. Test `test_the_host_fields_from_the_database`.
+  - **Nachweise #162/#165/#167/#170:** Golden-Fragenfolgen je Strategie (`cold_warm_selection_test`, Fixture
+    `golden_sequences.json`, auf 4.5 und 5.1 identisch); Golden der zulässigen Vorwerte; ein Snapshot je
+    Selektionsschritt aus der Datenbank; gecachte Liste bleibt unverändert.
+  - **Adapter #2:** Behat `catquiz_feedback_single_scale` – eine Skala: ihre Editoren, keine Navigation.
+  - Abhängigkeiten: mod_adaptivequiz 2026111701, adaptivequizcatmodel_catquiz 2026111706 (Tripel dieser Auslieferung).
+- Re-Audit Restarbeiten 18.11.2026 (2026111705):
+  - **CI-Fix Behat:** Die Testdaten-Schritte „earlier participants have the valid CAT result“ und „the following CAT
+    results … exist“ legen frühere Ergebnisse wie der Finalizer an – mit Standardfehler und Itemzahl. Ohne SE galten sie
+    nach #164 als Zwischenstand; `catquiz_zero_variance` (2) und `catquiz_ability_histogram` (2) waren rot.
+  - **#174 Globalskalen-Invariante:** `attempt_result_validator::validate()` baut das Ergebnis aus dem Messzustand des
+    Versuchs (`complete_measurement_state()`), nicht nur aus der Feedback-Projektion. Jede geschätzte Skala – auch die
+    Globalskala, wenn das Feedback nur eine Teilskala zeigt, und auch bei leerer Projektion – bekommt ihre Ergebniszeile
+    mit eigener Schätzung, N (jede produktive Antwort einmal), SE und Gründen; ungültig bleibt ungültig, verschwindet aber
+    nicht. Gespeichert wird wie bisher mit zwei Nachkommastellen (keine Änderung der Noten). N einer nicht zählbaren Skala
+    bleibt unbekannt, ohne die anderen zu löschen. Test `tests/local/result/global_scale_invariant_test.php` (15 Fälle,
+    mit altem Validator 13 rot).
+  - **#164 Leser:** `catquiz::get_person_abilities()`, `get_current_person_param()`, die Fähigkeit in der Fragenliste
+    und `get_personparams_for_adaptivequiz_test()` wählen dieselbe Zeile wie Carry-over und Peers (`admissible_sql()`);
+    letzteres las vorher jede Zeile samt Zwischenständen und sortierte nach einer nicht existierenden Spalte.
+    `tests/local/result/personparam_readers_test.php` erfasst jeden Leser der Tabelle namentlich.
+  - **#173:** Das PDF entsteht in `attempt_debug_export::pdf()`; die Seite sendet es per `send_file()`. Test liest das
+    erzeugte PDF: eigener Versuch drin, gekreuzter nicht.
+  - **#157:** Test in Produktionsgröße (766 Fragen, 528 kalibriert, 238 Piloten, zwei Fremdkontexte, kalt/warm/
+    gepurgt/parallel).
+  - **#169:** Index der Skalenhierarchie (Eltern/Kinder) einmal je Revision der Skalen im Cache `catscales`, mit ihnen
+    invalidiert (`staticaccelerationsize` 2); `get_ancestors()`/`get_subscale_ids()` ohne Lauf über alle Skalen.
+    Test `tests/catscale_hierarchy_index_test.php` (bis 450 Skalen gleich der alten Lesart, ein Lesezugriff je Baum,
+    Änderungen sofort sichtbar, Zyklus abgewiesen).
+  - **Adapter #2 / #51:** Formular mit 1, 20, 191 und 401 Skalen: immer die Editoren einer Skala.
+- 2026111704: `doc/abnahme-11-164.md` ohne CatQuizLab (nicht beauftragt); Code unverändert gegenüber 2026111703.
+- CI-Nacharbeitsauftrag #11/#164 vom 17.11.2026 (2026111703):
+  - **#164 Ergebnisvertrag** (`doc/ergebnisvertrag-164.md`): Zwischenschätzungen eines laufenden Versuchs werden als
+    `validationstatus = provisional`, `isvalid = 0` mit der CAT-Versuchs-ID gespeichert – eine Zeile je Versuch und
+    Skala, im Ort aktualisiert (`personparam_repository::save_provisional()`), nur vom eigenen laufenden Versuch gelesen
+    (`get_provisional()`), bei der Finalisierung übernommen bzw. verworfen (`discard_provisional()`).
+  - **Eine Definition für Carry-over und Peer-Population** (`personparam_repository::admissible_sql()`): gültige Messung
+    (auch `not_primary`) und Referenzwert. Kein Referenzwert sind Zwischenschätzungen (neu markiert, und Altdaten:
+    `current` ohne Versuch oder ohne SE) sowie `prior`-Zeilen ohne früheren gemessenen Wert (Default-Startwert; das
+    CLARA-Muster der 10.129 Paare). Regel nur beim Lesen, **keine Datenänderung**; historisch verwaiste Endergebnisse
+    mit SE bleiben Werte.
+  - **Finalizer:** schreibt `prior` nur noch, wenn vorher ein gemessener Wert besteht, und nicht für eine Skala, die im
+    Versuch gültig gemessen, aber nicht berichtet wurde.
+  - Tests: `tests/local/result/reference_value_contract_test.php` (Vertragsmatrix PHP = SQL, laufender Versuch, RED mit
+    Altdaten, Wachstum, Prior, Legacy/Recalibration, Peer mit Midrank/Ties/Sättigung/Kontext, Carry-over = Peer);
+    `attempt_finalizer_test` (kein Default-Prior); Fixtures von fünf Tests auf finale Ergebnisse mit SE gebracht.
+    Behat: `catquiz_feedback_validity.feature` prüft Zwischenwerte im laufenden Versuch und nach gültigem/ungültigem Ende.
+  - **CI:** PHPUnit-Dev-Matrix jetzt Moodle 4.5 × PHP 8.2, 8.3 × MariaDB/PostgreSQL (4 Zellen; Moodle × PHP × MariaDB/PostgreSQL, s. Workflow); SHA-Protokoll und
+    Warten auf Host/Adapter wie bisher.
+
+- Re-Audit 17.11.2026, Betriebsabnahme (2026111702):
+  - **Betreiberprüfungen BP-01 bis BP-07** als nur lesendes CLI `cli/operator_checks.php` mit dem Rückgabevertrag des
+    Re-Audits (check_id, System, Zeit, Versionen und SHAs, PASS|FAIL|NOT_RUN|INCONCLUSIVE, Datensätze, Werte,
+    zulässige Abweichung, Hinweise, Links, Betreiberbestätigung). Ausgabe als JSON, nur Zählungen, kleine Zellen als
+    „<k“ (`--mincell`). BP-02 als Paar von Momentaufnahmen vor und nach einem Testlöschlauf plus Vergleich.
+    Klasse `local\operator\operator_checks`, 11 Tests mit je einem bestandenen und einem durchgefallenen Fall.
+  - **Zeilenenden:** Dateien mit CRLF im Repository auf LF normalisiert (`git add --renormalize .`); Inhalt sonst gleich.
+- Re-Audit 17.11.2026 und CI-Läufe vom 17.11.2026 (2026111701):
+  - **CI-Wettlauf:** Behat (4.5) und Playwright liefen gegen die alten Stände von Host und Adapter. local_catquiz wird
+    zuerst gepusht, seine CI klonte deshalb Host und Adapter vor deren Push. Neu: `.github/scripts/await_dependencies.sh`
+    wartet in allen Jobs, die Host und Adapter holen, bis zu 15 Minuten auf die in `version.php` verlangten Versionen;
+    ein festgelegter Stand (manueller Lauf) wird nicht abgewartet. Selbsttest `await_dependencies_selftest.sh` gegen
+    lokale Git-Origins, als Schritt im Job „PHP lint“.
+  - **Abhängigkeiten:** `version.php` verlangt jetzt Host 2026111700 und Adapter 2026111700, die Stände mit den
+    Stoppcodes von #172 (vorher 2026101800). Mit einem älteren Adapter bliebe Status 13 ohne Host-Code, und vor dem
+    Minimum erschiene der allgemeine Hinweis.
+  - **Löschen über die Oberfläche (Adapter #11 DoD2, AK3, AK4):** Neues Behat-Feature
+    `catquiz_delete_activity_chain.feature`. Die Lehrkraft löscht eine Aktivität auf der Kursseite; die Löschung
+    läuft als Task des Papierkorbs durch Host und CAT-Modell. Die Nummern sind gekreuzt: Der Aktivitätsversuch der
+    Person, deren Aktivität gelöscht wird, trägt die Nummer des CAT-Versuchs einer Person in einer anderen
+    Aktivität. Geprüft wird: Von der ersten Person bleibt nichts (Versuche, CAT-Versuche, Fortschritt, Fähigkeiten
+    eines Versuchs); der Fortschritt der zweiten gehört weiter ihr; die Inventur des CAT-Modells findet nichts
+    Verwaistes; die zweite Person setzt ihren Versuch fort und beendet ihn. Gegenprobe: Mit dem Löschen über die
+    Nummer des Aktivitätsversuchs (Callback in `main`) wird das Feature rot.
+- Issues ab 17.11.2026 (2026111700). Entscheidungen: `doc/entscheidungen-2026-11-16.md`.
+  - #173 (P0, Sicherheit): Das Debug-PDF liest den Fortschritt über die CAT-Versuch-ID, nicht über die Nummer des
+    Aktivitätsversuchs.
+    - Neuer Dienst `local\attempt\attempt_debug_export`: nur lesend; prüft Person, Komponente und Aktivität; bei
+      Abweichung bricht er ab, ohne etwas zu zeigen.
+    - Fremde Fortschrittszeilen unter derselben Nummer werden nur gezählt, nie gezeigt.
+    - Datenbankfelder und gespeicherter JSON-Snapshot erscheinen getrennt; alle gespeicherten Werte werden escaped.
+    - Die Rechteprüfung kommt vor jedem Lesen.
+    - Tests: 10 PHPUnit-Tests (gekreuzte IDs, zwei Personen, fremde/fehlende Zeilen, Escaping, nur lesend) und
+      Behat (fehlende Rechte, fehlender CAT-Versuch).
+  - #172 (P0): Ist kein aktiver Skalensatz mehr übrig und jede Skala nach ihrer eigenen Regel fertig, endet der Test
+    nach dem Minimum regulär mit dem neuen Status `stopscalescomplete` (Nr. 13).
+    - Vorher hieß das „keine Fragen mehr“, in 2026100922 technischer Fehler (-1).
+    - Vor dem Minimum endet er weiter mit `noremainingquestionsbeforeminimum`.
+    - Tests: Entscheidungstabelle; RELSUBS/HIGHESTSUB in der #172-Konfiguration (12/25, 3–5 je Skala); 6 Strategien
+      × 4 Antwortpfade ohne untypisierten Abbruch.
+  - #169: Ein Zyklus in der Skalenhierarchie wird bei jedem Gang durch die Hierarchie abgelehnt (`scalecycle`)
+    statt still übersprungen. Neu: `catscale::find_cycles()` und das lesende `cli/check_scale_hierarchy.php`.
+  - #160: Die Nutzungsdiagramme färben auch in der Wurzelansicht nach der Messung der Gesamtskala, wie vor
+    2026102409 (Entscheidung 16.11.2026).
+  - #163: Fisher-SE-Orakel in geschlossener Form für 1PL, 2PL und 3PL. Pilot, inaktives Item, Hierarchie und
+    Doppel-Item fallen heraus.
+  - #170: Golden-Test des Testpotentials (0–10.000 Items, k = 0/1/n/>n, Idempotenz, keine Mutation).
+  - #167: Fälle „alle gleich“ und Extremwerte.
+- Adapter #10/#11, Gegenstück in local_catquiz (2026111504; 2026111506: nur Text, keine Pakete für `main`). Bericht: `doc/adapter-10-11-2026-11-15.md`.
+  - `cli/measure_attempt.php` räumte nach jedem Messlauf den CAT-Versuch über die Nummer des Aktivitätsversuchs ab
+    (ohne Komponente) und ließ dessen Fortschritt und Fähigkeiten zurück. Jetzt löscht es über die CAT-Versuch-ID,
+    in einer Transaktion. Gegenprobe auf der Profilumgebung: 2 Messläufe mit dem alten Skript hinterlassen 2
+    verwaiste Fortschrittszeilen, mit dem neuen keine.
+  - Die übrigen Löschpfade von local_catquiz (Privacy, `progress::delete()`) arbeiten bereits über die CAT-Versuch-ID;
+    unverändert.
+  - CI (#156): Dieser Zweig hat keine Zelle mit PHP 8.1 oder älter mehr.
+
+- CI/Behat nach den Läufen vom 15.11.2026 (2026111502). Bericht: `doc/ci-behat-2026-11-15.md`.
+  - Behat 1.3 (3 rote Szenarien) und 1.2: RELSUBS und HIGHESTSUB wählen seit #162 andere Fragen, damit sind bei den
+    nach Position beantworteten Szenarien andere Teilskalen gültig. Erwartungen in `catquiz_written_feedback` und
+    `catquiz_routing` am tatsächlichen Fragenpfad gegen die Gültigkeitsregel geprüft und angepasst; das Szenario
+    „reporting switched off“ schaltet jetzt SimB02 ab (SimB01 ist ungültig, das Szenario lief leer). Zahntest: ohne
+    #162 werden 4 der 9 Szenarien rot.
+  - Behat-Job: Webserver und Selenium startet der Job selbst; Serverprotokoll und Exit-Code liegen in
+    `ci-logs/php-server.log`, ein eigener Schritt meldet, wenn der Server die Suite nicht übersteht (Legacy-Lauf
+    118371375170: Server mitten in der Suite weg, 99 Szenarien „Connection refused“).
+  - phpmd brach auf `strategyscore_scale_state_test` ab (vier anonyme Klassen mit demselben Trait); jetzt benannte
+    Testklassen.
+
+- Performance-Nacharbeit 15.11.2026 (#163, #161, #165, #167, #169, #170) und CI (2026111501). Bericht:
+  `doc/performance-163-170.md`. Je Issue ein eigener Commit mit eigenem Test und Zahntest.
+  - #163 (P0): Der beobachtete Standardfehler summierte seit 2026102408 (03.11.2026) die Information aller aktiven
+    Items der Skala, auch der nie gestellten. Er zählt jetzt nur die in diesem Versuch beantworteten und bewerteten
+    Fragen; Pilotfragen und Antworten ohne Bewertung zählen nicht. Die Liste im Cache bleibt unverändert (Kopie). Der
+    ältere CLARA-Stand war davon nicht betroffen.
+  - #161: Der Cache der Parameterlisten läuft ohne Static-Acceleration. Mit Größe 1 verdrängte jede Skala die vorige
+    und wurde erneut serialisiert (18 % einer Folgefrage). 2.420 Items: Folgefrage p50 396 → 298 ms.
+  - #165: Die Vorwerte aller Skalen kommen aus einer Abfrage statt einer je Skala; die Regel (höchste id unter den
+    gültigen Zeilen) ist unverändert. Bei 80 Skalen 1 statt 80 Abfragen.
+  - #167: Mittelwert und Streuung der früheren Fähigkeiten aus einer Population, einmal je Lauf gelesen.
+  - #169: Teil- und Vorfahrenskalen über einen einmal gebauten Index statt eines Vollscans je Knoten; ein Zyklus in den
+    Daten beendet den Lauf, statt den Stack zu sprengen. 400 Skalen: 196 → 25 ms.
+  - #170: `filter_for_responses()` prüft gegen eine Menge der beantworteten IDs. 10.000 Items: 3,4 → 0,8 ms.
+    Testpotenzial unverändert (eine Top-k-Auswahl würde die Summationsreihenfolge ändern).
+  - CI `install-matrix`: Ein eigener Schritt prüft vor dem Upgrade, dass jede Linie-1.3-Version über ihrem
+    Linie-1.2-Zwilling liegt, und meldet sonst klar, welcher Zweig zuerst gepusht werden muss.
+  - Offen: #164 (Provenienz der Zwischenwerte) braucht eine fachliche Entscheidung; #166 hängt daran. #168 ist eine
+    Architekturfrage.
+
+- #161, #27, #162 (2026111500). Bericht: `doc/issue-161-27-162.md`.
+  - #161/#27: `strategyscore::run()` berechnete Fähigkeit und Testinformation einer Skala für jede Kandidatenfrage neu
+    (Parameterliste aus dem Cache, gefiltert, Standardfehler). Bei 2.420 Items dauerte eine Folgefrage rund 60 s, auf
+    der Lastinstanz (65.000 Items, 2026102406) bis 85 s. Jetzt einmal je Skala und Schritt; der beste Kandidat wird
+    ohne Sortierung gemerkt, mit derselben Ordnung. Jede Punktzahl und jede Auswahl bleibt gleich (Test gegen den
+    bisherigen Code). 420 Items: Folgefrage 978 ms → 112 ms; 2.420 Items: ≈ 60 s → 0,4 s.
+  - #27: `fisherinformation::annotate()` liest Parameter und Modell einmal je Item.
+  - #162: Itemterm in HIGHESTSUB, LOWESTSUB, ALLSUBS, RELSUBS einheitlich B^n_s (n_s = produktive Fragen der Skala,
+    Pilotfragen zählen nicht); HIGHESTSUB mit Last-time-played-Pönale. Zwei getrennte Commits. Die Auswahl ändert sich
+    in HIGHESTSUB, ALLSUBS und RELSUBS bewusst; fachliche Abnahme steht aus.
+  - Tests: `strategyscore_scale_state_test`, `strategy_itemterm_test`, mit Zahntests.
+
+- Nacharbeitsauftrag nach Re-Audit vom 02.11.2026 (2026102408). Bericht: `doc/re-audit-2026-11-02.md`, Belege
+  `doc/evidence/re-audit-2026-11-02/`.
+  - CI (Main-CI 1.2 rot): Der Codechecker meldete Warnungen, die mein lokaler Lauf nicht sah, weil er im
+    Arbeitsbaum statt im Moodle-Baum lief.
+    - Unter Moodle 4.5 standen `#[CoversClass]`-Attribute zwischen Docblock und Klasse, und der Sniff fand dann die
+      `@covers`-Angaben nicht. In 1.2 sind die Attribute entfernt; PHPUnit 9 liest den Docblock.
+    - Zwei Sprachstrings waren falsch einsortiert.
+    - `make phpcs` läuft jetzt im Moodle-Baum, und `make check` synchronisiert vorher.
+  - Workflows: zeitgesteuerte Läufe entfernt (`playwright.yml`). CI läuft nur noch auf Anforderung, bei Push und bei
+    Pull Request bzw. Merge.
+  - #159: Die Ergebnisseite eines abgeschlossenen Versuchs bleibt nach dem Retention-Task gleich.
+    - Vorher stand dort „There is no result for this attempt: its progress was not found“ bzw. „No overall result“,
+      und Tabs „could not be shown“.
+    - Neu ist `progress::load_historical()`: Fehlt der Progress eines abgeschlossenen Versuchs, wird er
+      schreibgeschützt aus dem beim Abschluss gespeicherten Versuch aufgebaut (Fragenfolge, Antworten, Skalen,
+      Fähigkeiten). Kein `create_new`, kein Nachspielen, keine Neubewertung, kein Schreiben (auch nicht über
+      `save()`).
+    - Tests: `historical_feedback_cleanup_test` (echter Versuch, echter Retention-Task, Vergleich aller Abschnitte
+      für Teilnehmende und Lehrende) und Behat `catquiz_feedback_after_cleanup.feature`. RED→GREEN ausgeführt.
+  - #160: Die Nutzungsdiagramme „Anzahl an Testversuchen“ und „Testversuche pro Person“ ordnen nach dem
+    berichteten Ergebnis ein.
+    - Hat die Wurzelskala keine gültige Messung, aber eine gültige primäre Teilskala (LOWESTSUB), gilt der Versuch
+      nicht mehr als „kein Fähigkeits-Wert ermittelt“. Er wird nach den Rückmeldebereichen dieser Teilskala
+      eingeordnet.
+    - Grau heißt jetzt „kein gültiges berichtetes Ergebnis“, bei einer Teilskala „keine gültige Messung dieser
+      Skala“.
+    - Ein Hinweis unter dem Diagramm nennt die Zahl so eingeordneter Versuche und dass die Bereiche die aktuellen
+      sind.
+    - „Testversuche pro Person“ rechnet aus der Population der Seite, ohne zusätzliche Abfrage.
+    - Tests: `usage_chart_semantics_test` (Test 20: 17/13, Grenzwert 0.0, Teilskala mit eigenen Grenzen, CLASSIC,
+      keine Abfrage je Person) und Behat mit „Show chart data“ und axe. RED→GREEN ausgeführt.
+  - #150: Die Testinformation des Itempools erscheint für Berechtigte auch ohne Balken, als eigene, unskalierte
+    Linie.
+  - #157, aus dem Aufrufstellen-Inventar:
+    - SE und Startprüfung lesen die aktiven Parameter wie Pool und Schätzung. Vorher waren es alle Parameter je
+      Modell; die SE rechnete nachweislich mit einem nicht aktiven Parameter.
+    - „Beantwortete Fragen pro Person“: Der Join verglich eine Item-id mit einer Fragen-id und zählte 0 statt 15.
+    - Inventar: `doc/issue-157-call-sites.md`.
+  - Testhygiene: `add_questions_inner_limit_test` legte keine Frage an und wurde in jeder CI übersprungen. Ausgeführt
+    war er rot, weil die Frage erst nach der ersten Zählung entstand; das ist korrigiert. Katalog der übrigen Skips
+    im Bericht.
+
+- CI-Logs vom 02.11.2026 (2026102407): Playwright `itemparam-validity.spec.ts` („marks an item whose parameters cannot be
+  used“) war in beiden Linien rot. Die anderen roten Markierungen der Logs (phpcpd) sind beratend; die Code-Analyse
+  selbst war grün, phpcs ohne Befund (#158 erledigt).
+  - Ursache: Die erste Fassung der #157-Regel verlangte `lcip.componentid = lci.componentid`. Parameterzeilen ohne
+    Frage (`componentid` 0 oder NULL, so schreiben sie ältere Stände und die Seed-Werkzeuge) galten damit als nicht
+    auflösbarer Verweis. Kalibrierte Items fielen aus dem Pool, und der CAT-Manager zeigte statt „nicht verwendbar“ den
+    Integritätsfehler.
+  - Ebenso fiel ein Item mit `activeparamid = 0` statt NULL zur Laufzeit aus dem Pool, statt als Pilot zu gelten.
+  - Jetzt gilt: Eine Parameterzeile ohne Frage gehört über `itemid` zu ihrem Item. Ein Fehler ist nur eine Zeile, die
+    eine andere Frage nennt. `activeparamid` 0 wird wie NULL behandelt. Das gilt in Laufzeitpool, CAT-Manager,
+    Schätzliste, Integritätsprüfung und Audit.
+  - Upgrade-Schritt 2026102407 leert `runtimepool` und `catquiz_item_params`. Daten werden nicht geändert.
+  - Test: `context_item_pool_test::test_a_row_without_question_or_active_zero_is_not_broken`. Zahntests: Jede der drei
+    Lockerungen einzeln zurückgenommen macht ihn rot. Im Browser macht die alte Regel den Playwright-Test rot.
+
+- Nacharbeiten zu #150 (Auftrag mit Patch vom 28.10.2026) und zum Re-Audit-Stand vom 28.10.2026 (2026102406). Bericht:
+  `doc/re-audit-2026-10-28.md`, Belege `doc/evidence/re-audit-2026-10-28/`.
+  - #150, Defekt A (einzelner Root-Balken): Ein abgeschlossener Versuch ohne gespeicherte Ergebnisse galt immer als
+    Altversuch und zählte mit seinem Wert. Jetzt entscheidet der Zeitpunkt des Abschlusses gegen die Grenze
+    `resultsstoredsince`. Sie wird beim Upgrade einmal aus `upgrade_log` (≥ 2026082104) bzw. der ersten gespeicherten
+    Versuchszeile bestimmt; bei Neuinstallation gilt der Installationszeitpunkt (`local\result\result_provenance`).
+    Die Regel gilt gleich in `attempt_population::attempts()`, `value_sql()` und `learning_progress_series`. Daten werden
+    nicht geändert. Der Patch aus dem Auftrag wurde geprüft und nicht übernommen, die Gründe stehen im Bericht §2.
+  - #150, Darstellung: Ohne gültigen Wert zeigt das Profil keinen Balken, sondern einen Hinweis mit der Zahl der Personen
+    mit gültigem berichtetem Ergebnis in anderen Skalen. Die Zählerzeile trennt jetzt: berichtet, gültig gemessen aber
+    nicht berichtet, Altversuch. Neu sind Personen mit Versuch sowie Auswahl (Test bzw. alle Tests des Kurses) und
+    Zeitraum. Die Testinformation wird nur für Berechtigte und nur bei gezeichneten Balken berechnet. Sie ist als
+    Information des heutigen Itempools bezeichnet, mit Hinweis bei Versuchen aus mehreren CAT-Kontexten.
+  - #150, Defekt B (Testinformation trotz Parametern nicht berechenbar): Der Pool eines Kontexts nahm je Frage die
+    Zeile mit der kleinsten Item-ID. Die parameterlose Zeile eines früheren Kontexts gewann so gegen die kalibrierte
+    des aktuellen. Die Frage galt dann als Pilotfrage, auch bei der Auswahl im Test. Jetzt gilt die Zeile mit dem
+    aktiven Parametersatz des Kontexts, ohne sie die Zeile ohne Parameter (`catscale::one_row_per_question()`).
+  - #150, Diagnose: `cli/diagnose_statistics.php` zeigt jetzt die Grenze und ihre Quelle sowie Versuche „ohne
+    gespeichertes Ergebnis“. Je Kontext kommen Stufenzähler der Testinformation hinzu (Items → aktive Parameter →
+    Frage → ready → aktiv → Modell → Pool kalt/warm → Zeilen fremder Kontexte → endliche Information je Stützstelle).
+    Doppeltes `$report = [];` entfernt.
+  - #157 (P0): Der Itempool eines CAT-Kontexts las die Items aller Kontexte einer Frage und nahm je Frage die
+    kleinste Item-ID. So liefen kalibrierte Fragen als Piloten, mit Folgen für Auswahl, Ability/SE, Stopps und
+    Testinformation. Jetzt gilt:
+    - Im Pool stehen nur die Items des Kontexts.
+    - Der aktive Parameter muss zum Item, zu seinem Kontext und zu seiner Frage gehören.
+    - Nicht auflösbare Verweise sind kein Pilot. Sie fallen aus dem Pool und lösen das Event
+      `item_param_integrity_failed` aus; `cli/check_item_integrity.php` listet sie auf.
+    - Die Parameterlisten der Schätzung folgen derselben Regel.
+    - Ein laufender Versuch bleibt in seinem Kontext, auch wenn die Skala währenddessen wechselt. Das gilt für
+      Auswahl, Zwischenschätzungen, SE, gespeicherten Versuch und Feedback.
+    - Der Upgrade-Schritt leert gezielt `runtimepool` und `catquiz_item_params`.
+    - Neu sind ein Vorher/Nachher-Pool in `diagnose_statistics.php` und `cli/audit_context_pool_attempts.php` für
+      abgeschlossene Versuche.
+    - Keine Datenmigration.
+    - Doku: `doc/issue-157-context-item-pool.md`. Tests: `context_item_pool_test` (T1–T9, metamorph),
+      `context_pool_attempt_test` (alle Strategien metamorph, T10–T12), `attempt_pool_audit_test`, Behat
+      `catquiz_context_item_pool.feature`.
+  - #149 (Re-Audit 28.10.): `progress::load()` ohne Testeinstellungen (Leser) verschiebt einen Cache-Eintrag nicht mehr
+    auf den Schlüssel des CAT-Versuchs. Nur ein Schreiber schreibt in den Cache.
+  - #156: Keine CI-Zelle führt mehr PHP 8.1 aus (`moodle-plugin-ci-main.yml`: die beiden 8.1-Zellen entfallen, 8.2/8.3 ×
+    PostgreSQL/MariaDB bleiben; `moodle-plugin-ci-dev.yml`: 8.1/PostgreSQL wird 8.2/PostgreSQL). `version.php` bleibt.
+  - CI-Logs vom 28.10.2026:
+    - phpcs (blockierend, `--max-warnings 0`): neun Fehler in `tests/behat/behat_catquiz.php` (mehrzeilige Aufrufe), mit
+      phpcbf behoben. Die Prüfung der Vorrunde lief nur über einen Teil der Dateien; jetzt läuft sie über den ganzen
+      Baum mit den Ausschlüssen und der Warnschwelle der CI.
+    - Behat `catquiz_id_namespaces.feature:81` (sporadisch rot, im Rerun grün): Der Schritt „…the page refuses with“
+      las die Seite nach `pressButton()` sofort aus. `readyState` war dabei noch der der alten Seite. Jetzt markiert der
+      Schritt die alte Seite und wartet, bis die neue sie ersetzt hat; ohne Seitenwechsel schlägt er fehl.
+    - Vor der Auslieferung in der vollen Suite gefunden, in den gezielten Läufen nicht abgedeckt: drei Tests passten
+      nicht mehr zu den Änderungen dieser Runde.
+      - `light_count_test`: `provenance` und `valuesource` setzt die Population; sie werden nicht selektiert.
+      - `pool_statistics_test`: Der Fall „anderer Kontext“ erwartete die Items des ersten Kontexts. Nach #157
+        enthält der Pool nur eigene Items. Die Fragen sind jetzt auch Items des anderen Kontexts; geprüft wird wie
+        zuvor die Trennung der Statistik.
+      - `upgrade_range_snapshot_test`: Der Upgrade-Schritt von #150 meldet die Grenze. Die Meldung wird jetzt
+        erwartet; vorher galt der Test als „risky“.
+  - Tests: `root_result_contract_test`, `testinfo_stages_test`, `pool_context_row_test`, Erweiterungen in
+    `lowestsub_statistics_test`, `attempt_population_test`, `progress_read_contract_test`, Behat-Szenario „Lowest skill
+    gap without a valid root value“. Zahntests in `doc/evidence/re-audit-2026-10-28/`.
+
+- Nacharbeiten zum Re-Audit vom 27.10.2026 (2026102405): ein Paket für local_catquiz, mod_adaptivequiz und den Adapter.
+  Was je Issue belegt ist und was offen bleibt, steht in `doc/re-audit-2026-10-27.md` und
+  `doc/evidence/re-audit-2026-10-27/issue-<nr>-evidence.md`.
+  - #150 (Kommentare vom 27.10., Echtdaten Test 20):
+    - Ursache n = 1: „Infer lowest skill gap“ speichert die Wurzelskala als `not_primary`. Das Histogramm zählte bisher
+      nur das gemeldete Ergebnis eines Versuchs.
+    - Neue Regel für eine gültige Messung (`scale_result::is_valid_measurement()`): `isvalid = 1` oder nur Gründe, die
+      allein die Anzeige betreffen (`not_primary`, `hidden`, `reporting_disabled`). Sie gilt in Histogramm,
+      Vergleichsgruppe und Lernverlauf.
+    - Die Testinformation wird je Skala im CAT-Kontext der Versuche berechnet, nicht im aktuellen Kontext der Skala.
+      Ihr Fehlen hat einen benannten Grund: keine Items, keine Parameter, nicht berechenbar. Der Warntext ist korrigiert.
+    - Unter dem Profil steht die Bildunterschrift „n = … Personen … von … Versuchen, … ohne gültige Messung“.
+    - Neu `cli/diagnose_statistics.php`: liefert anonymisiert Trichter, Gründe, Balken aus Rohzeilen gegen die Balken
+      der Statistik und die Herkunft der Testinformation.
+    - Datenvertrag je Diagramm in `doc/statistics-data-contract.md`.
+    - Tests: `lowestsub_statistics_test.php` mit exakten Klassen und Behat „Lowest skill gap“.
+  - #106 (E2E-Befund, behoben): Ein Versuch, in dem jede Antwort richtig oder jede falsch war, speicherte **kein
+    Ergebnis**. Die Strategie meldet dann keine Skala, `personabilities_abilities` ist leer, und
+    `attempt_result_validator::validate()` nahm wegen `??` die leere Liste statt der Skalen des Feedbacks. Ohne Ergebnis
+    lief auch der Abgleich der nicht gültig gemessenen Skalen nicht, und die Zwischenschätzungen des Versuchs blieben
+    der letzte gültige Wert der Person. Jetzt werden die Skalen des Feedbacks genommen, wenn keine gemeldet ist: Das
+    Ergebnis wird ungültig mit Grund gespeichert, der Vorwert wiederhergestellt. Neu `catquiz_zero_variance.feature`
+    (50 gleiche Vorwerte, ganzer Versuch bis zur Ergebnisseite, alle richtig und alle falsch) und ein PHPUnit-Fall in
+    `fraction_validity_test.php`; beide gegen den alten Code rot.
+  - #149: Ein Leser speicherte beim Laden eines alten Fortschritts ohne Testeinstellungen diese nach. Jetzt schreibt
+    nur ein schreibender Aufruf. Dabei aufgefallen: `save()` schrieb die Einstellungen nur beim ersten Einfügen, der
+    gedachte einmalige Rückfall lief also bei jedem Laden. Sie gehen jetzt mit jedem Speichern mit. Langlauf mit 150
+    Versuchen, 4 Workern und 512 MiB auf beiden Linien; Aufrufgraph von `progress::load()` aus dem Langlauf.
+  - #95/#96 (1.3): Beim Übertragen der Prüfung „fremde Zeile nicht übernehmen“ war der Aufruf im Einfüge-Wettlauf von
+    `progress::save()` in einem Kommentar gelandet. Er steht jetzt im Code; neuer Test für den Einfüge-Wettlauf in beiden
+    Linien.
+  - #123: Neues Szenario für Wurzelskala und Subskalen an/aus (Reload speichert nichts, Speichern speichert alles).
+  - #131: `catquiz_strategy_routing_matrix.feature` prüft alle sechs Strategien mit gemischtem und ungültigem Ergebnis
+    gegen die gespeicherten Ergebnisse, dazu wiederholtes Routing. PHPUnit misst die Abfragen je gerouteter Skala
+    (linear, keine N+1).
+  - #135: `catquiz_long_attempts.feature` spielt einen ganzen FASTEST- (20 Fragen) und CLASSIC-Versuch (28 Fragen) im
+    Browser trotz Grenze je Skala.
+  - #67/#68: Regressionstests „alte Versuchs-Webservices bleiben entfernt“ und „Lehrperson eines anderen Kurses“.
+  - Lastwerkzeuge `tests/load/` (auch in 1.2): Kurzname und Präfix je Lauf, Neuanmeldung mitten im Versuch,
+    Prüfung der Ergebnisseite und des nachgeladenen Feedbacks, Integritätsauswertung; „doppelt verarbeitete Slots“
+    zählte das Speichern und das Bewerten derselben Antwort doppelt.
+
+
+- Re-Audit 26.10.2026 zu #150 (2026102404): Die neuen Behat-Schritte „the charts drawn in the browser are recorded“ und
+  „the recorded charts were drawn without an error“ zeichnen im Browser jedes Diagramm auf. Sie hängen sich vor
+  jedes Seitenskript (`additionalhtmlhead`, Hook auf `core/chart_base.prototype.create`) und erfassen Typ, Labels,
+  Serien mit Länge sowie Fehler der Seite. Die Prüfung verlangt mindestens ein Diagramm, jede Serie so lang wie die
+  Labels und keinen Seitenfehler. Mit `CATQUIZ_CHART_EVIDENCE` wird die Aufzeichnung als JSON geschrieben.
+  `catquiz_ability_histogram.feature` prüft so an fünf Stellen: Feedback für Teilnehmende und Lehrende, Statistik,
+  Teilpool und neuer Kontext, jeweils mit und ohne Lazy Loading. Mit dem Code vor #150 belegt die Aufzeichnung
+  den Livefehler `Invalid values received for series.` (Serie „Test information“ mit 0 Werten bei 0 Labels) im
+  Feedback für Lehrende und in der Statistik. Im Feedback für Teilnehmende kamen 20 Werte bei 0 Labels an, ohne
+  Exception, aber mit leerem Diagramm.
+
+
+- CI-Lauf vom 26.10.2026 (2026102403): Nach Übernahme der Abhängigkeiten sind lint, Code-Analyse, Quality, PHPUnit und
+  Behat grün. Playwright läuft erstmals bis zu den Tests: 8 von 9 bestanden. `statistics-charts.spec.ts` suchte
+  irgendein `.chart-area` auf der Seite. Die Diagramme, die der Seed füttert (Versuche je Zeitraum und je Person),
+  stehen aber im Tab „Testusage“, und mit Lazy Loading (#85, Standard) entstehen sie erst beim Öffnen des Tabs.
+  Der sichtbare Tab „Overview“ zeigt für Versuche ohne Fähigkeitswerte zu Recht „keine Daten“. Der Test öffnet
+  jetzt den Tab und sucht das Diagramm darin. Lokal mit der Spec vorher rot, nachher 9/9 grün.
+
+
+- CI-Lauf vom 25.10.2026 (2026102402):
+  - Quality: Der phpdoc-Check verlangte `@param $itemid` an `model_item_param_list::load_from_db_by_questionid()`
+    und `@param $pilots` an der Test-Fixture `local_catquiz_measured_progress()`. Beide ergänzt.
+  - Behat: `catquiz_theme_classic.feature` überspringt sich, wenn `theme_classic` fehlt (Core-Schritt „the
+    "theme_classic" plugin is installed“). Ab Moodle 5.3 gehört Classic nicht mehr zum Core; dort brachen die
+    drei Szenarien mit „theme classic … cannot be initialised“ ab. Auf 4.5 hat das keine Wirkung; die Linie zieht
+    gleich.
+  - Install- und Upgrade-Matrix: `shivammathur/setup-php@v2` statt der nicht existierenden Action
+    `actions/setup-php`. Installer und Upgrade laufen über `moodle/admin/cli/` – ab Moodle 5.1 liegen die
+    CLI-Skripte nicht unter `public/`. Der Installationsschritt setzt `set +e`: GitHub startet `shell: bash` mit
+    `-e`, und ein abgelehnter Installer – das erwartete Ergebnis der Negativfälle – beendete den Schritt, bevor
+    sein Exit-Code feststand. Alle fünf Fälle lokal aus dem YAML nachgestellt und grün (`doc/ci-2026-10-25.md`).
+  - Playwright (in der Dev-CI und im eigenen Workflow): Vor der Installation prüft ein Schritt die Versionen der
+    Abhängigkeiten und nennt Plugin, verlangte und gefundene Version. Der Installer meldete nur „Dependencies
+    check failed“.
+  - Die übrigen roten Jobs (PHPUnit `plugin_versions_test`, Behat `catquiz_stop_reasons` #60, Playwright) gehen
+    auf die Abhängigkeiten zurück: Auf GitHub liegen mod_adaptivequiz (2026101701, verlangt 2026101800) und der
+    Adapter (2026101701, verlangt 2026101800) der Linie 4.5 noch im Stand vom 17.10. Das ist keine Änderung hier.
+
+- Folge-Issues zu #150 (2026102401):
+  - #151: Die Schlüssel der Zeiträume liefen in Tagesschritten der Server-Zeitzone und wurden in der Zeitzone der
+    Person beschriftet. Über eine Zeitumstellung fehlte so ein Tag: Seine Versuche landeten in einem Balken hinter
+    den anderen, die Serien passten nicht mehr zu den Labels, und Core zeichnete das Diagramm nicht. Endete der
+    Zeitraum an diesem Tag, lief die Schleife endlos. Jetzt läuft die Schleife über die Kalendertage der Person,
+    mit fester Schrittzahl. Das Diagramm „Versuche je Zeitraum“ hat eine Datentabelle. Tests:
+    `timerange_keys_dst_test` und `attempts_per_timerange_dst_test` (Berlin, UTC, New York, beide Umstellungen),
+    Behat `catquiz_timerange_dst.feature`. Der Behat-Schritt „the following CAT results“ kennt jetzt die Spalte
+    `end`.
+  - #152: Der Verlauf von Versuchen im älteren Format (ohne `personability_after`) endete in einem TypeError und
+    nahm das ganze Feedback mit. Jetzt eine Serie je Datenformat; ein Diagramm gibt es nur, wenn es einen
+    Fähigkeitswert gibt; die Tabelle zeigt den gespeicherten Wert. Ein Feedbackbereich, der nicht gebaut werden
+    kann, zeigt einen Hinweis (`feedbackareanotshown`) statt die Seite zu beenden. Tests:
+    `graphicalsummary_legacy_data_test`, `feedback_area_isolation_test`, Behat in
+    `catquiz_graphicalsummary_modal.feature`.
+  - #153: Ein Item, dessen Parameter ein nicht installiertes Modell nennen, beendete jeden Versuch
+    gleich zu Beginn mit einem Fehler. Jetzt bleibt es aus dem Pool und aus den Parameterlisten
+    (`model_strategy::rows_of_installed_models()`), und der CAT-Manager zeigt „Wird nicht gespielt: Das Modell
+    seiner Parameter ist nicht installiert“. `model_model::get_instance()` ist als nullbar deklariert. Tests:
+    `missing_model_attempt_test` (Auswahl unverändert, Standardfehler bitgenau gleich), Behat in
+    `catquiz_item_visibility.feature`.
+  - #154: nur Linie 1.3 betroffen; hier bleibt der Jest-Fall für Bootstrap-4-Markup (Moodle 4.5).
+  - #155: Das veraltete CI-Skript `.github/ci/patch_adaptivequiz_generator.php` ist entfernt. Kein Workflow ruft es
+    auf, und beide Modul-Branches behandeln den fehlenden Editor selbst. phpcs über die ganze Linie: 0 Fehler.
+    Im eigenen Checkout: `git rm .github/ci/patch_adaptivequiz_generator.php`.
+- #150, Nacharbeiten zum Re-Audit vom 23.10.2026 (2026102400): Der Lernfortschritt im Vergleich (Feedback) zählte Versuche statt
+  gültiger Ergebnisse; ohne gültiges Ergebnis der Globalskala gingen zwei Serien ohne Werte an den Browser – dieselbe
+  Meldung „Invalid values received for series.“ auf einem zweiten Weg. Jetzt wie in der Statistik kein Diagramm,
+  gezeichnet über `local_catquiz/chart` (`learning_progress_chart_test`). Die Testinformation lässt ein Item aus,
+  dessen Modell nicht installiert ist (vorher TypeError, die ganze Seite brach ab) oder dessen Information nicht
+  endlich ist (vorher fiel die ganze Linie weg); ein Fähigkeitswert, der keine Zahl ist (null, Text), zählt für
+  keinen Balken (vorher als 0) (`chart_input_test`). Behat: teilweise kalibrierter Pool, neuer
+  Kalibrierungskontext über den Skalenwechsel (#148), Statistik für Teilnehmende ohne Zugriff. Inventur aller
+  Diagramme: `doc/issue-150-chart-inventory.md`; Nachweise mit SHAs: `doc/issue-150-nachweise.md`.
+- #150 Fähigkeitsprofil leer (2026102300): Die Histogramme im persönlichen Feedback und in `[catquizstatistics]` nahmen
+  ihre Balken-Labels aus der Testinformation, der Summe der Fisher-Information der Items mit Parametern. Ohne
+  solches Item (leerer Pool, nur Pilotfragen, neuer Kalibrierungskontext) bekam die Testinformationsreihe bei
+  Lehrenden 0 Werte: `core/chart_series` wirft dann beim Erzeugen „Invalid values received for series.“ (der
+  Live-Befund), und weil `core/chart_builder` das in einem `require`-Callback tut, blieb der Fehler ungefangen und
+  die Fläche leer. Bei Teilnehmenden hatten die Balken keine Labels und es war nichts zu sehen. Jetzt
+  (`local\statistics\chart_output`): Labels aus den Fähigkeitsschritten; die Testinformation deckt jeden Schritt
+  ab oder fehlt – nicht erfunden –, Lehrende lesen warum; ohne gültiges Ergebnis ein Hinweistext; ein
+  inkonsistentes Diagramm wird nicht ausgeliefert. Template `local_catquiz/chart` mit AMD-Modul
+  `local_catquiz/chart`: erzeugt das Diagramm selbst in `try/catch` und setzt bei einem Diagramm, das nicht
+  zu zeichnen ist, eine Meldung an seine Stelle. Dabei gefunden: Das Feedback-Histogramm rundete auf ein
+  0,25-Raster und verlor jeden Wert in der Nähe einer ganzen Zahl (z. B. 0,1, −4,9, 4,9); es zählt jetzt wie die
+  Statistik (Schritt ± 0,25, unterer Rand der Skala im ersten Balken). Beide Histogramme mit Datentabelle.
+  Toter, doppelter Fisher-Informations-Durchlauf entfernt. Tests: `ability_histogram_test` (leerer Pool, nur
+  Pilotfragen, Teilpool, voller Pool als Gegenprobe, keine Ergebnisse, inkonsistentes Diagramm), Jest
+  `chart.test.js`, Behat `catquiz_ability_histogram.feature` (Feedback für Teilnehmende und Lehrende,
+  Statistik, Lazy an/aus, axe, Fixture mit der Live-Payload); alle rot vor dem Fix. Payload-Analyse und
+  Prüfhilfe für die Live-Instanz in `doc/issue-150-ability-histogram.md`.
+
+- Kontroll-Re-Audit vom 19.10.2026 und CI (gleiche interne Version, noch nicht ausgeliefert):
+  - #149 (P0): Ein lesender Zugriff auf den Fortschritt legt nichts mehr an (`progress_missing_exception` statt
+    TypeError aus `create_new(null)`); die Ergebnisseite sagt, dass kein Ergebnis vorliegt; Leser schreiben keinen
+    Cache. `doc/progress-read-contract.md`.
+  - #147: Der geteilte Pool ist kanonisch gespeichert, die Sortierung gilt bei jeder Rückgabe (`order_pool()`,
+    Gleichstand nach ID, ohne Wert zuletzt) – vorher bestimmte, wer den Cache füllte, die Reihenfolge für alle.
+  - Volle Suite (PG/MariaDB, beide Linien) fand: Statistik-Endpunkt ohne erkannte Capability-Prüfung (Prüfung
+    vorhanden über `feedback_access`, Test erkennt sie jetzt), Versuchsliste nur abgeschlossener Versuche (Test
+    nachgezogen), Lückenhafte Erkennung voll qualifizierter Klassen im Importtest, festgeschriebener Savepoint,
+    ALLSUBS-Fall jetzt durch #60-Budget blockiert, generischer Attempt-ID-Parameter in `strategy.php` (dabei
+    Auflösung über `get_cat_attempt_id()` statt nur über die Host-ID).
+  - Behat (alle catquiz-Features, Chrome headless, Moodle 4.5 und 5.1) fand: Status-Icon der Fragenliste mit
+    `aria-label` ohne Rolle (`role="img"`, axe aria-prohibited-attr); Feedback-Tabs: jeder Tab stand beim Rendern
+    auf `aria-selected="true"`, obwohl keiner offen ist, und die Listeneinträge hatten keine Rolle – eine Tabliste,
+    die Bootstrap noch nicht eingerichtet hat, enthielt damit nicht nur Tabs (axe aria-required-children; zweites
+    Feedback auf einer Seite, Theme Classic). Vier ALLSUBS-Fixtures (Ergebnisseite je Aktivität, schriftliches
+    Feedback, Routing) verlangten 2 Fragen in 7 Skalen bei höchstens 12 – genau die Konfiguration, die
+    `coveragebudget` (#60, Beispiel 2) jetzt vor dem Start ablehnt; sie verlangen jetzt 1 je Skala, die
+    erwarteten Skalen folgen der dann gültigen Messung (Antwortzahlen je Skala im Detail-Tab abgelesen).
+    Weiter: Ein im CAT-Manager einer Skala zugeordnetes Item bekam keinen Kontext – die Seite des Items fand das
+    Item der Skala nicht („activeparamid on false“), ein Kontextwechsel der Skala überging es; jetzt der Kontext
+    der Skala, auch nachträglich bei der nächsten Änderung (`item_scale_context_test`, rot ohne Fix). Die
+    Modellkarten eines Items ohne Parameter lasen undefinierte Variablen. Der Auswahldialog „Testitems
+    hinzufügen“ hatte einen eigenen Download-Knopf und wiederholte damit die feste ID `downloadtype_download`
+    von local_wunderbyte_table; der Download bleibt in der Fragenliste. Testseitig: Reihenfolge der
+    Skalen-Feedbacks über die sichtbaren Zeilen geprüft (ein Block mit `<br>`, „appear before“ fand für jede
+    Zeile denselben Knoten), Vorlagen aus dem Behat-Schritt mit den Grenzwerten, die das Formular sendet.
+    Moodle 4.5: Der Link „Show chart data“ der Core-Diagramme in Feedback und Statistik ist 19px hoch (axe
+    target-size, WCAG 2.5.8) – im Plugin auf 24px Mindesthöhe gesetzt.
+  - (1.3) Test-Metadaten aller Tests auf PHPUnit-Attribute umgestellt (keine Doc-Comment-Metadaten mehr).
+
+- Nacharbeitsauftrag zum Kontrollaudit vom 18.10.2026, P0 (2026101801); Nachweise in `doc/p0-nachweise-2026-10-18.md`:
+  - #104 K5: `cli/explain_hotqueries.php` verliert keine Planzeilen mehr (`local\diagnostics\query_plan`; auf
+    PostgreSQL `get_fieldset_sql`, ein Recordset wäre ein Cursor, den PostgreSQL für EXPLAIN ablehnt).
+  - #104 K6: Upgrade-Schritt 2024080200 ordnet jedem Parameter mit benannter Regel das kleinste Item seiner Frage
+    zu (`local_catquiz_upgrade_assign_itemparam_items()`), wiederholbar; Test mit Dublettenfixture. Inventar
+    nachgeführt: 93 Aufrufe, keine offenen Befunde.
+  - #86: Die äußeren Grenzen der Feedbackbereiche folgen der Globalskala (`local\feedback_limits`): beim Ändern der
+    Skala im JSON aller ihrer Tests, einmal per Upgrade-Schritt 2026101801, beim Lesen (Formular, neuer Versuch); innere
+    Grenzen bleiben, Versuche behalten ihren Einstellungsstand. Vorher bekam eine Fähigkeit innerhalb der
+    erweiterten Skala keinen Bereich. `doc/feedback-limits.md`.
+  - #60: Fehler `coveragebudget` (ALLSUBS: Mindestzahl je Skala nicht in allen abzudeckenden Skalen innerhalb der
+    Höchstzahl), `scalebelowminimum` jetzt Fehler und über den Teilbaum gezählt, Diagnose `pilotexpectation`;
+    programmatische Speicherwege lehnen poolunabhängige Fehler ab (`settingsinconsistent`); Matrix aller
+    Beispiele des Issues (`settings_matrix_test`).
+  - #146: Entscheidung dokumentiert – Invalidierung über Ereignisse statt Poolversionen –, Cold-/Warm-Gleichheit
+    je Änderungsart (Parameter, Item, Skala, Kontext, Fragensammlung).
+  - #89: Behat `catquiz_template_update_copy.feature` (überschreiben, als neue Vorlage, Namenskonflikt) mit Schritten.
+  - CI: Nebenläufigkeitstests (pcntl) scheitern mit `CATQUIZ_REQUIRE_CONCURRENCY=1` statt übersprungen zu werden;
+    im PHPUnit-Job gesetzt.
+
+- Re-Audit Priorität 5 und ZIP-Re-Audit vom 18.10.2026 (2026101800); Details in den genannten doc-Dateien:
+  - #148 (H1): Kontextwechsel einer Skala erhält die Parameter je Item (Frage + Skala) statt je Frage; nur alter
+    und neuer Kontext, eine Transaktion, wiederholbar. Vorher scheiterte er bei einer Frage in zwei Skalen mit
+    gleichem Modell am Unique-Index – nach dem Kopieren der Parameter außerhalb der Transaktion.
+  - #104 (H2/H3): Kalibrierung schreibt die Schätzung einer Frage auf jedes ihrer Items in den kalibrierten Skalen;
+    Lesen deterministisch (kleinstes Item); der Parameter-Editor zeigt und speichert das Item der Skala der Seite.
+  - #89: Vorlagen – zwei Aktionen („gewählte Vorlage überschreiben“, „als neue Vorlage speichern“) mit
+    expliziten IDs, eindeutige Namen, Quelle bleibt unverändert, Aktivität verweist auf ihre Vorlage, Bilder des
+    schriftlichen Feedbacks gehen in die Vorlage mit; der Kopierpfad übergab vorher eine Vorlagen-ID als
+    Aktivitäts-ID.
+  - #31: Mindestversionen je Linie (1.2: Moodle 4.5, `incompatible` 5.0; 1.3: `requires` 5.1), die sieben
+    Modell-Subplugins ziehen mit, Abhängigkeiten auf die mitgelieferten Host-/Adapter-Versionen, README mit
+    Linientabelle, Test `plugin_versions_test`, Workflow `install-matrix.yml` (Negativ- und Upgrade-Matrix).
+  - #85/#88: eine Grundgesamtheit für alle Diagramme (`local\statistics\attempt_population`), Laden bei Bedarf
+    für Statistik-Diagramme und Versuche im Shortcode, Gruppenrechte an den Lazy-Endpunkten, keine
+    Sitzungsschreibzugriffe dort, Messwerkzeug `cli/measure_feedback_page.php`; mehrere Fehler (0,0 als „kein
+    Ergebnis“, offene Versuche als Feedback, Präzedenz in Shortcode-Argumenten u. a.). `doc/statistics-population.md`.
+  - #64/#77/#81/#82: 24-Item-Hierarchie (CLASSIC, Q1→Q2) als PHPUnit und Behat; Reihenfolge des Skalenfeedbacks
+    auch aus gespeicherten Versuchen (Arrays) und locale-bewusst; Kontext einer neuen Skala vor dem Insert,
+    Subskalen ohne Kontext, „neuer Standardkontext“ beim Bearbeiten legt einen an; 2×2-Sichtbarkeitsmatrix ohne
+    Purge, global verborgene Fragen nie im Versuch, Manager zeigt den Status als Text. `doc/prio5-64-77-81-82.md`.
+  - #30/#32: eindeutige IDs der Manager-Vorlagen, tote Vorlagen entfernt, Tabs der Statistik mit ARIA, ein
+    Template statt offenem/schließendem Fragment, Farben über CSS-Variablen mit Fallback, Pfade über `__DIR__`;
+    (1.3) Bootstrap-4-Wächter auf classes/ und amd/src ausgedehnt, axe-Suite `tests/a11y` für Light/Dark/schmal.
+  - Adapter #2: Fragment nur für Bäume einer Root-Skala; Sicherheitsfälle (falscher Sesskey, Lehrkraft eines
+    anderen Kurses, Verbot an der Aktivität). Adapter #6: Timeline mit Speicherwerten, Request-ID, fatalem
+    Abbruch, eigenen Spans für `prepare_attempt_caches` und `fetch_question_id`. `doc/attempt-trace.md`.
+  - Testpflege: der Normalisierer von `feedback_page_meter` kennt die Bootstrap-4-Klasse `font-italic` – der
+    Vergleich „Tab später geladen = Tab mit der Seite gebaut“ scheiterte in 4.5 nur an diesem leeren Wrapper.
+
+- Nacharbeiten aus dem Re-Audit vom 17.10.2026 (2026101702), mit Behat und PHPUnit in beiden Linien:
+  - CI (G1): `.gitignore` ignorierte mit `ci/` auch `.github/ci/` – der AMD-Prüfer fehlte im Import, der
+    CI-Schritt brach mit „can't open file“ ab; jetzt `/ci/`, `/moodle/`. AMD-Build mit der CI-Toolchain
+    neu erzeugt (Drift beseitigt), eine phpcs-Warnung behoben. `make check` prüft zusätzlich den AMD-Build
+    (`make amd`) und lässt phpcs über dieselben Dateien laufen wie die CI (ohne `tests/fixtures`, 86 MB
+    Messdaten, an denen phpcs den Speicher ausschöpfte, und ohne `.github`); lint, amd, phpcs und phpunit
+    grün in beiden Linien.
+  - CI (G3): manuelle Läufe können Host und Adapter auf feste Refs pinnen (`workflow_dispatch`-Eingaben
+    `host_ref`, `adapter_ref`); jeder Lauf schreibt die verwendeten SHAs als Hinweis ins Protokoll.
+  - #60: **Jeder** harte Fehler des Validators verhindert jetzt den Versuchsstart (vorher nur leerer Pool
+    und Skala ohne Item), mit allen Gründen in der Meldung und dem Ereignis `settings_inconsistent`.
+    Pilotfragen zählen nie zur produktiven Kapazität; ein Pool nur aus Pilotfragen (Itembank vor der
+    Kalibrierung) bleibt ausdrücklich startbar, mit der neuen Warnung `onlypilotitems`. Behat
+    `catquiz_stop_reasons.feature`: blockierter Start; „Pool endet vor der Mindestzahl“ jetzt mit einem
+    während des Versuchs schrumpfenden Pool (neuer Schritt). Siehe `doc/settings-validation.md`.
+  - #95/#101, echte Gleichzeitigkeit: neuer Test mit parallelen Prozessen (`pcntl_fork`, eigene
+    Verbindungen) fand zwei Fehler, beide behoben: die erste Progress-Zeile scheiterte bei gleichzeitigen
+    Anfragen am Unique-Index (jetzt übernommen statt Fehlerseite), und ein Progress, den zuerst jemand
+    anderes anlegte, gehörte diesem statt dem Eigentümer des Versuchs. Siehe `doc/id-namespaces.md`.
+  - #146: Änderungen in der Fragensammlung (verborgen/Entwurf, neue Version, verschoben) invalidieren den
+    Laufzeit-Pool sofort, wenn die Frage ein CAT-Item ist; echt gleichzeitige Versuche mehrerer Personen
+    getestet. Siehe `doc/runtime-pool-cache.md`.
+  - #104: vollständige Inventur aller nach der ersten Spalte geschlüsselten DML-Aufrufe (90 plus 10
+    Tabellenquellen, keine neuen DML-Befunde), `doc/dml-resultset-inventory.md`. Offen und neu gefunden:
+    Umschlüsselung in PHP nach Frage-ID (H1 `create_items_in_new_context()`, H2/H3
+    `model_item_param_list`) – Frage in mehreren Skalen; siehe `doc/dml-resultset-keying.md`.
+  - #135: Behat `catquiz_fastest_subscales.feature` – FASTEST über mehrere Subskalen mit echten Fragen,
+    bis zum globalen Maximum, jede Frage einmal.
+
+- Nacharbeiten aus dem Audit vom 15.10.2026 (2026101701), mit Behat und PHPUnit in beiden Linien:
+  - #146, Laufzeit-Pool getrennt vom Sitzungscache der Versuche: Pool im Anwendungscache `runtimepool`
+    (für alle gleich, invalidiert mit Items, Parametern, Skalen; TTL 10 min), die Statistik der Person
+    als kleine Tabelle in der Sitzung, Delta je ausgegebener Frage statt Rückschreiben des ganzen Pools,
+    Werte je Versuch (`attempt_cache`), kein Purge beim Versuchsstart mehr (altes Sitzungslayout einmal
+    geleert). Zwei offene Versuche einer Sitzung stören sich nicht; Messung mit
+    `cli/measure_session_pool.php`, siehe `doc/runtime-pool-cache.md`.
+  - #51 (mit Adapter #2), Feedback-Einstellungen eine Skala zur Zeit: Felder nur für die bearbeitete Skala,
+    die übrigen in einem versteckten Träger; Wechsel als Fragment ohne Neuladen, ohne JavaScript per Knopf;
+    ungespeicherte Eingaben bleiben beim Wechsel erhalten; Draft-Areas erst beim Anzeigen; Dateien einer
+    nicht geöffneten Skala bleiben beim Speichern erhalten; Fehler einer nicht bearbeiteten Skala an ihrer
+    Zusammenfassung. Siehe `doc/feedback-lazy-editors.md`.
+  - #60, Konsistenz der Einstellungen: `settings_validator` (Budgets, Zeitlimits, Pool, Skalenabdeckung,
+    erreichbare Präzision); Fehler verhindern das Speichern, Warnungen nach dem Speichern; vor der ersten
+    Frage blockieren nur leerer Pool und Skala ohne Item, alles andere wird als Ereignis gemeldet.
+    Siehe `doc/settings-validation.md`.
+  - mod_adaptivequiz #5, Fortsetzen-Dialog: Zeitlimits einheitlich gelesen, Aufräum-Task mit eigenem Limit;
+    Behat für die drei Zustände; bestehende Szenarien auf „Versuch fortsetzen“ umgestellt.
+  - #95, #96, #101: Progress-Cache je CAT-Versuch, Kreuzkollision der ID-Räume, abgelehnter fremder
+    Teststand (PHPUnit und Behat; Nummernverschiebung im Behat-Schritt direkt über die Sequenz).
+  - #104 Resultset-Keying, #106 numerische Ersatzregeln als Ereignis, #64 spät geleerter Pool,
+    #52/#81 Skalen-Invalidierung und -Prüfungen, #79 Eventlog, #76 Skalenpfad im CSV-Import,
+    #30/#31/#32 Markup, IDs, CSS, AMD-Build-Prüfung in der CI.
+
+- Gültigkeit, Maximum überschritten (2026100922; adaptivequizcatmodel_catquiz #8): Ein Versuch mit mehr
+  gestellten Fragen als dem Maximum ist ungültig (`max_questions_exceeded`). Gezählt werden die
+  Fragen-Slots der Nutzung, verglichen mit dem CAT-Maximum aus dem Fortschritt, sonst mit
+  `maximumquestions` der Aktivität. Das ist der Produktionsfall 33 Slots bei Maximum 25 (Wiederholungen
+  nach Pilotfragen, vor 2026092901 und vor dem Slot-Riegel des Hosts).
+  - Wer betroffen ist: Neue Versuche können das Maximum nicht mehr überschreiten. Die Regel wirkt auf ältere
+    Versuche, wenn sie neu beurteilt werden (`revalidate_attempts.php`, Legacy-Recovery des Adapters).
+  - Das Erreichen des Maximums bleibt ein regulärer Abschluss.
+  - `global_scale_validity` übernimmt den Grund aus der gespeicherten Zeile, weil diese die Slots nicht
+    kennt.
+  - `attempt_revalidator`: Ein fehlgeschlagenes Schreiben rollt zurück und lässt keine offene Transaktion
+    stehen. Vorher hätte es einen Stapellauf über viele Versuche mitgerissen.
+  - Tests: `attempt_revalidator_test::test_more_items_than_the_maximum_is_invalid` und
+    `::test_a_failed_write_keeps_nothing`, mit Zahn-Tests.
+- Re-Audit vom 15.10.2026 (2026100921): Nachweise zu #136 und Stand #142–#145, siehe
+  `doc/re-audit-2026-10-15.md`.
+  - #136, „Kalter und warmer Cache liefern dieselbe Auswahl“: `teststrategy/cold_warm_selection_test`
+    spielt denselben Versuch (FASTEST, CLASSIC; Simulationspool) einmal mit vor jeder Frage geleerten
+    Caches und einmal normal; Fragenfolge und Ende identisch. Gegenprobe: ein aus dem Cache nur halb
+    geliefertes Pool lässt den Test rot werden.
+  - #136, Cache-Schlüssel: `pool_statistics_test::test_pool_cache_keys_keep_context_scope_and_subscales_apart`
+    – CAT-Kontext, Skalenumfang und Unterskalenauswahl getrennt, gebaut und aus dem Cache. Zahn-Test:
+    jeder der drei Schlüsselteile weggelassen – rot.
+  - mod_adaptivequiz #14 im Browser: `catquiz_completion_availability.feature` prüft zusätzlich das
+    Gradebook – gültiger Versuch mit Note, ungültiger ohne Note („-“, nicht 0).
+  - #142 ist mit diesem Stand ausgeliefert (Eintrag unten).
+- Issue #142 (Feedback-Snapshots im Session-Cache):
+  - Ursache: `attemptfeedback::load_feedbackdata()` schrieb je Zahl gespielter Fragen einen eigenen
+    Schlüssel `feedbackdata_<versuch>_<n>` und wollte beim Cache-Treffer den vorigen löschen, aber
+    `$numplayed = get_num_playedquestions() >= 1` bindet den Vergleich vor der Zuweisung: `$numplayed`
+    war `true`, gelöscht wurde immer `_0`, `_1 … _n-1` blieben. Beim Cache-Fehltreffer wurde gar nichts
+    gelöscht. Jeder Snapshot hält den ganzen Feedbackstand samt Fortschritt; die Sitzung wuchs mit dem
+    Quadrat der Testlänge (Simulation, 2.000 Bytes je Frage: 150 Snapshots / 22,8 MB nach 150 Fragen).
+  - Jetzt ein Snapshot je Versuch (`feedbackdata_<versuch>`), gestempelt mit der Fragenzahl; ein
+    Snapshot einer anderen Zahl wird nicht verwendet. Treffer und Fehltreffer enden gleich, andere
+    Versuche bleiben unberührt, Schlüssel der alten Form werden beim ersten Schreiben eines laufenden
+    Versuchs entfernt. Nach 150 Fragen: 1 Snapshot / 0,3 MB (gleiche Simulation).
+  - Inhalte unverändert (auch der bisherige Effekt, dass ein Fehltreffer den Versuch aus der DB liest).
+  - Test: `output/feedback_snapshot_retention_test` (0/1/2/42/150 Fragen, Altschlüssel nach Item 42,
+    Treffer/Fehltreffer, Wiederaufnahme/Retry, zwei Versuche); Messung: `cli/measure_feedback_cache.php`.
+- Item-Pool schneller, Statistik neu definiert (#136, Entscheidungen vom 14.10.2026; 2026100920):
+  - Ursache der 12 s bis zur ersten Frage (Trace auf lti, `pool:query`): MariaDB 10.11 rechnete die
+    gruppierte Statistik-Unterabfrage je Pool-Item neu („lateral derived“/split materialization) und las
+    dabei jedes Mal alle Fragenversuche dieser Frage auf der ganzen Website. Gemessen: 18,2 s mit, 1,24 s
+    ohne diese Optimierung.
+  - Fix: Die Statistik-Unterabfragen gruppieren auf `qa.questionid + 0` statt auf der Spalte. Damit hat
+    MariaDB keinen Index, an dem es die Unterabfrage je Item aufteilen könnte, und rechnet sie einmal
+    (auf MariaDB 10.11.14 mit synthetischen Daten geprüft: lateral mit der Spalte, nicht mit dem Ausdruck;
+    auf PostgreSQL nicht reproduzierbar). Gilt für den Laufzeit-Pool und die CAT-Manager-Tabelle.
+  - Verworfen: die Statistik in eigenen Abfragen zu holen und den Pool-Join allein laufen zu lassen. Auf
+    Testdaten ohne Tabellenstatistik plante PostgreSQL diesen Join mit Nested Loops ohne Indexbedingung,
+    ein Pool mit 420 Items kam nach fünf Minuten nicht zurück. Mit der Statistik im Statement bleibt der
+    Plan wie vorher (`strategy_semantics_test`: 180 s vorher, 188 s nachher).
+  - `catquiz::get_pool_statistics()` berechnet die Pilotzahl mit derselben Unterabfrage für sich, als
+    Referenz für Prüfungen (Tests, geplanter Heil-Task).
+  - Pilotzahl („attempts“): Anzahl der Antworten (`question_attempts.responsesummary IS NOT NULL`) in
+    Versuchen mit derselben Globalskala und demselben CAT-Kontext; ohne Schritte (`question_attempt_steps`).
+    Zuletzt beantwortet: `question_attempts.timemodified`.
+  - Zeitstrafe für kürzlich gesehene Fragen: systemweit, wann die Person die Frage irgendwo zuletzt gesehen
+    hat (Schritt 0 des Fragenversuchs), unabhängig vom Kontext.
+  - Auswahl unter den Pilotfragen (`numberofgeneralattempts`): dieselbe Pilotzahl statt einer Zählung über
+    alle Fragenversuche der Website (las bei jeder Pilotentscheidung die ganze Tabelle).
+  - CAT-Manager-Tabelle: Spalten „Versuche“ und „Letzter Versuch“ mit derselben Definition.
+  - Tests: `pool_statistics_test` (neu), `question_statistics_scope_test` angepasst.
+  - Konzept für einen instanzweiten, inkrementell gepflegten Cache: `doc/issue-136-instanzcache.md`
+    (für 1.3).
+- Feedback ohne erreichtes Ziel (Entscheidung vom 14.10.2026, Variante B):
+  - Globalskala gültig (nach `global_scale_validity`, wie die Note): „<Ziel der Strategie> konnte nicht
+    erreicht werden, weil in den Teilbereichen <Mindestanzahl | Messgenauigkeit nicht erreicht | alle
+    Antworten richtig | alle falsch>. Eine globale Einschätzung ist aber möglich …“; „Ihr Ergebnis“,
+    Quizverlauf und Lernfortschritt bleiben.
+  - Globalskala ungültig: kein „Ihr Ergebnis“; „Ein Gesamtergebnis kann nicht bestimmt werden, weil im
+    gesamten Test <Grund> …“; Quizverlauf und Lernfortschritt bleiben.
+  - Genannt wird genau ein Grund, der erste zutreffende in der Reihenfolge Mindestanzahl → Fraction
+    (alle richtig / alle falsch) → Messgenauigkeit.
+  - „Ihr Ergebnis“ hängt an der Globalskala (`DEPENDS_ON_GLOBAL`), der Lernfortschritt nicht mehr an der
+    Gültigkeit des Versuchs.
+- „Statistik & Export“: zweite Spalte „Pilotfragen (nicht gewertet)“ mit Richtig/Falsch/Teilweise/
+  Unbeantwortet, wenn Pilotfragen eingeschaltet sind oder im Versuch vorkamen.
+- Der Lehrenden-Tab „Pilotfragen“ (nur in „größte Stärke“, zeigte nur die Anzahl) entfällt; die Ausblend-
+  Prüfung der nachgeladenen Tabs aus 2026100917 ist wieder entfernt. Der Ausblend-Mechanismus der
+  Feedback-Einstellungen wird nirgends mehr befüllt.
+- Gültigkeit der Globalskala als Note (Entscheidung vom 14.10.2026): neue Prüfung
+  `local\result\global_scale_validity`. Die Globalskala ist als Note gültig, wenn sie gemessen ist und jedes
+  Kriterium erfüllt, das der Test setzt: Mindestfragen pro Skala (auf die Globalskala angewandt),
+  Mindestfragen des Tests, maximaler Standardfehler; dazu die allgemeine Fraction-Regel (#140), deren
+  Neuverhandlung aussteht. Nicht primär, Bericht abgeschaltet, verborgen, minimaler Standardfehler und
+  Maximalzahl spielen keine Rolle. Der Adapter (ab 2026100904) bewertet damit. Test:
+  `local/result/global_scale_validity_test`.
+- Feedback (Entscheidung vom 14.10.2026, #120):
+  - Der Tab „Zusammenfassung“ (Wunderbyte, GH-110, 2023; standardmäßig ausgeblendet) entfällt samt Code.
+    Durch die nachgeladenen Tabs (#85, 2026100904) erschien er trotzdem, leer mit „Kein Feedback verfügbar“.
+  - Der Export-Tab heißt „Statistik & Export“ (nur Berechtigte): oben die Kennzahlen des Versuchs –
+    richtig, falsch, teilweise, unbeantwortet (jede Frage einmal, ohne Pilotfragen), Pilotfragen,
+    Bearbeitungszeit, mittlere Zeit pro beantworteter Frage ± SD –, darunter die Export-Angebote
+    (`local\attempt\attempt_statistics`).
+  - Quizverlauf: Pilotfragen nur für Lehrende, ohne Fragenummer, mit grauem Symbol, ohne
+    Fähigkeitswert und nicht im Diagramm; die Nummern bleiben die des Diagramms.
+  - Unter der Mindestfragenzahl gibt es keine Sperre mehr: Hinweis mit dem Grund, Quizverlauf und
+    „Statistik & Export“ erscheinen, auf der Ergebnisseite wie in den nachgeladenen Tabs (die Sperre
+    der Tabs kam aus 2026100904, die der Seite aus GH-577).
+  - Tests: `local/attempt/attempt_statistics_test`, `teststrategy/feedbackgenerator/graphicalsummary_pilot_test`,
+    `output/lazy_feedback_test` (ausgeblendeter Generator, unter dem Minimum); Behat
+    `catquiz_stop_reasons` (unter dem Minimum: Quizverlauf mit Inhalt, Statistik für Lehrende),
+    `catquiz_feedback_validity`.
+- Issue #137, Altbestand (14.10.2026): neues Feld `local_catquiz_personparams.rangebackfilled` (Upgrade
+  2026100916). Es kennzeichnet einen Bereich, der nicht beim Finalisieren eingefroren, sondern später von
+  der heutigen Skala übernommen wurde – durch eine Revalidierung, also auch durch die Recovery älterer
+  Ergebnisse im Adapter (`adaptivequizcatmodel_catquiz`, `cli/recover_legacy_results.php`). Das Upgrade
+  selbst trägt nichts nach. Tests: `upgrade_range_snapshot_test`,
+  `attempt_revalidator_test::test_revalidation_marks_a_range_taken_later`.
+- CI: STACK und Maxima aus den Behat-Jobs entfernt; das STACK-Szenario des Frage-Modals wird dort
+  übersprungen und lokal bzw. in der Praxis geprüft. Ursache des Ausfalls vom 14.10.: `maxima-share` fehlte
+  (nur „empfohlen“), STACKs Installation brach ab und Behat startete nicht.
+- Moodle 5.2/5.3: Das Frage-Modal öffnete sich dort nicht mehr. Es lud `core/modal_factory`, das seit
+  Moodle 4.3 veraltet und in 5.2 entfernt ist. Jetzt `core/modal` (`Modal.create()`, ab 4.3 vorhanden, also
+  auch in 4.5). Gefunden durch Behat auf 5.2/5.3.
+- Moodle 5.3: `user_get_users_by_id()` ist dort veraltet und meldete sich bei jeder Skalenänderung
+  (Benachrichtigung der Abonnenten) und in der Detailansicht von Teilnehmenden. Ersetzt durch den
+  direkten Lesezugriff, den die Funktion selbst ausführte. Gefunden durch den vollen PHPUnit-Lauf auf 5.3.
+- Issue #117: Behat – eine Skala mit abgeschalteter Berichtsfreigabe erhält kein schriftliches Feedback,
+  die übrigen gültigen schon (`catquiz_written_feedback.feature`).
+- Issues #134/#135/#141: Ganzversuch-Test für alle sechs Strategien (nie über das Maximum, keine Frage
+  doppelt, vor dem Minimum nur mit eigenem Status), `strategy_semantics_test`.
+- Issue #137: Test des Upgrade-Schritts 2026100913 (Spalten kommen, ältere Ergebnisse behalten „kein
+  Bereich“, Schritt wiederholbar). Behat: Frage-Modal besteht axe-core, nimmt den Fokus, schließt mit
+  Escape und gibt den Fokus an die auslösende Schaltfläche zurück.
+- Behat: Mehrskalen-Routing für „alle Subskalen“ (fünf Routing-Skalen) und „relevante Subskalen“
+  (gültige routen, fraction-ungültige nicht; #129/#130/#140); „größte Stärke“ mit einer Skala im Text und
+  allen gültigen im Detail-Tab (#118/#128).
+- Behat `catquiz_stop_reasons.feature`: Pool erschöpft vor dem Minimum (Hinweis, kein gültiges
+  Ergebnis), Pool erschöpft nach dem Minimum mit der CAT-Strategie (Hinweis, Ergebnis), Zeitlimit
+  (Hinweis, Ende mit dem rechtzeitig Beantworteten).
+- Behat für #117/#118 (schriftliches Feedback und Detail-Tab je Strategie,
+  `catquiz_written_feedback.feature`) und #121 (Abschluss nach gültigem Ergebnis, Ergebnisseite nach
+  Verfügbarkeitsende, `catquiz_completion_availability.feature`) – bisher nur im Commit vermerkt.
+- Issue #119 (Lernverlauf, `doc/statistik-119-132.md`): Die Kohortenkurve ist eine kumulative Reihe
+  „letztes gültiges Ergebnis je Person bis zum Zeitpunkt“. Personen bleiben ohne neuen Versuch im
+  Mittel, treten mit dem ersten gültigen Ergebnis ein, ungültige Ergebnisse ersetzen nichts, 0.0 ist
+  ein Wert, es wird nichts interpoliert. Quelle ist das beim Finalisieren gespeicherte Ergebnis, nicht
+  der heutige Personenparameter. Feedback und Statistik-Shortcode nutzen denselben Rechenweg
+  (`local\statistics\learning_progress_series`) und laden die Versuche nach historischer Teilnahme.
+  Die Diagramme sind nicht mehr geglättet und haben eine Wertetabelle. Die persönliche Kurve zeigt nur
+  noch gültige Ergebnisse.
+- Issue #132 („Ohne Versuch“): Gezählt werden nur Personen, die einen Test des Scopes hätten ablegen
+  können: aktiv eingeschrieben, mit `mod/adaptivequiz:attempt`, Aktivität sichtbar, und
+  Verfügbarkeitsbedingungen, die Personen auswählen (Gruppe, Gruppierung, Profil …), erfüllt. Mehrere
+  Tests ergeben die Vereinigung, der Testfilter nur diesen Test. Ohne Kursfilter zählen nie mehr alle
+  Eingeschriebenen der Plattform. Ein abgelaufenes Zeitfenster schließt niemanden aus. Die Säulen mit
+  Versuchen bleiben unverändert (`local\statistics\eligible_population`).
+- Issue #124: Behat für Aktivierung → Feedback → Speichern und Wurzelwechsel → Reload → Speichern
+  (vollständiger Teilbaum, keine Felder der alten Skala, keine Validierungsfehler).
+- Issue #139 (Frage-Modal, `doc/issue-139-frage-modal.md`):
+  - Per AJAX geliefertes JavaScript lief zweimal, weil es noch in `<script>`-Tags steckte. Betroffen
+    waren das Frage-Modal und jeder lazy geladene Feedback-Tab (#85). Diagramme wurden dadurch doppelt
+    gezeichnet, das zweite über die Tabelle darunter, und STACK/MathJax banden sich doppelt. Die
+    Skripte werden jetzt mit `core/fragment` ausgepackt.
+  - Meldungen des Servers (Frage nicht mehr vorhanden, kein Zugriff) erscheinen im Modal der Frage
+    statt als Ausnahme-Dialog. Der Ladeindikator endet in jedem Fall.
+  - Das Prüf-Modal zeigt keine Fragen-Markierung mehr.
+  - Behat `catquiz_question_modal.feature`: Ergebnisseite mit Bildern der Fragen, nach
+    Verfügbarkeitsende und nach dem Verbergen; Lehrkraft; `[catquizfeedback]`-Parität; Fehlerpfad;
+    echte STACK-Frage mit Maxima (übersprungen ohne STACK/Maxima). PHPUnit für die Prüfrolle mit
+    und ohne Capability.
+- CI: Die Behat-Jobs installieren Maxima und STACK (`maths/moodle-qtype_stack` mit Abhängigkeiten) und setzen dessen
+  Testkonfiguration.
+- Ein Feedbackbereich, der sich nicht aufbauen lässt, beendet den Versuch nicht mehr. Die
+  Feedbackdaten werden bei jeder Antwort mitten in der Auswahl der nächsten Frage aktualisiert. Ein
+  klassischer Test auf einer Skala ohne Feedbackbereiche endete deshalb nach der ersten Antwort mit
+  „technisches Problem“. Der Bereich wird jetzt ausgelassen und per `debugging()` benannt. Fehlende
+  Farben und Bereichstexte führen nicht mehr zu Warnungen.
+- #120: Der Export-Tab braucht keine Debug-Speicherung mehr. Er fehlte bisher überall, wo
+  `store_debug_info` aus war, auch bei ungültigen Versuchen.
+- Tests:
+  - Routing: Fraction-ungültige Skalen routen nicht, die übrigen gültigen schon (#138/#140).
+  - E2E mit echten Kurs- und Gruppenmitgliedschaften für CAT und den klassischen Test (#129/#130).
+  - Behat: „alles falsch“ und Verlauf/Export des ungültigen Versuchs (#120).
+  - Behat: Doppeladministration in der Ansicht der Prüfenden (#125).
+  - Versuchsexport mit dem Produktionsfall 33 Slots bei Maximum 25 (#141).
+- Issues #134/#135 (Strategie-Semantik, `doc/strategy-semantics.md`): Jede Strategie deklariert, welche
+  Mechanismen der gemeinsamen Pipeline sie nutzt (`strategy::get_capabilities()`: Skalen-Drop,
+  Kappung je Skala, Testpotenzial-Filter, Mindestabdeckung, globaler Präzisionsstopp).
+  - FASTEST wählt global aus dem ganzen Pool: kein Skalen-Drop, keine Vererbung, keine Kappung je
+    Skala. Es endet nur am Maximum, bei leerem Pool (vor dem Minimum mit eigenem Status) oder nach
+    dem Minimum, wenn der Standardfehler der Wurzel das Ziel erreicht und ihre Fähigkeit stabil ist.
+    Der Produktionsfall (Minimum 15, Abbrüche nach 5–14 Items) ist als Ganzversuch-Test nachgestellt.
+  - CLASSIC spielt die feste Form vollständig; die Kappung je Skala greift nicht mehr. Mindestfragen
+    je Skala und maximaler Standardfehler sind Berichtsschwellen. Das Formular zeigt sie bei CLASSIC
+    jetzt an, mit einem Hinweis, was wirkt und was nicht.
+  - ALLSUBS, LOWESTSUB, HIGHESTSUB und RELSUBS bleiben unverändert; ALLSUBS behält die
+    Mindestabdeckung je Skala.
+- Issue #137 (Ergebnis-Snapshot): Der Fähigkeitsbereich jeder Skala wird beim Finalisieren mit dem
+  Ergebnis eingefroren (`local_catquiz_personparams.rangelower/rangeupper`, Upgrade 2026100913).
+  Wird eine Zeile erneut geschrieben (z. B. Nachprüfung), bleibt ihr Bereich erhalten. Ältere Zeilen
+  bleiben ohne Bereich: Er wird nicht aus der heutigen Skala rekonstruiert.
+- Issue #133 (Skalenverlauf): Im Aufbewahrungsmodus `trace` hält der Fortschritt jede Änderung des
+  Skalenzustands fest (aktiviert, deaktiviert, gesperrt, entsperrt, entfernt) mit der Fragennummer.
+  `progress::replay_scale_state_trace()` rekonstruiert daraus den Zustand. Ohne `trace` wird nichts
+  zusätzlich gespeichert, und ältere Fortschritte bleiben lesbar.
+- Doku: `doc/experiment-136-slo.md` beschreibt die Messung der Antwortzeiten im Betrieb (#136).
+- Issue #116, Korrektur der Regel aus 2026100911: Der Prior wird an etlichen Stellen unmittelbar
+  gebraucht und entfällt deshalb nicht mehr. Die Streuung wird stattdessen von null weggezwungen:
+  `max(sd, 10^-PRECISION)` (`model_raschmodel::PRECISION` = 3, also 0,001). 0, Werte darunter,
+  negative Werte und NaN werden zu 0,001; +INF bleibt (Prior ohne Krümmung). Ableitungen, Trusted
+  Region und Schätzung nutzen dieselbe Streuung; das Anheben wird per `debugging()` gemeldet.
+- mod_adaptivequiz #20 (Testende erklären): CATquiz meldet das Erreichen der Zielgenauigkeit der
+  Hauptskala mit eigenem Status `stoptargetprecision` statt „keine Fragen mehr“;
+  `catquiz_handler::fetch_question_id()` liefert den Status als drittes Element.
+- Zeitlimit-Task `cancel_expired_attempts`: Auf Moodle 5.x (mod_adaptivequiz v-3.0) rief er
+  `adaptivequiz_complete_attempt()` mit zu wenigen Argumenten auf und brach ab – abgelaufene
+  Versuche blieben offen. Er übergibt jetzt Standardfehler, Meldung und den Code `timelimit`;
+  ein Test ohne eigene CAT-Einstellungen löst keine Warnung mehr aus. Neuer Test führt den Task aus.
+- Issues #143–#145 (Speicher und Rechenzeit beim Antworten, `doc/speicher-und-rechenpfade.md`):
+  - #145: Der Ableitungs-Cache der Fähigkeitsschätzung hält je Antwort 2 statt bis zu 500
+    Stützstellen; Spitzen-Speicher einer Schätzung mit 150 Antworten 18 MiB → 0,6 MiB,
+    Fähigkeiten bitgleich.
+  - #143: Der gespeicherte Fortschritt enthält jede gestellte Frage einmal; Skalenzuordnung und
+    letzte Frage verweisen per ID (`progressformat` 2). JSON je Speichern 73–82 % kleiner;
+    ältere Datensätze bleiben lesbar.
+  - #144: CLASSIC berechnet keine Fisher-Information mehr für den ganzen Pool, nur für das
+    ausgegebene Item; Itemfolge, Information, Fähigkeiten bitgleich.
+  - Versuchsexport: „aborted“ nur noch ohne Antwort – Status 1 bedeutet auch „keine Fragen mehr“.
+- Issue #116 (Numerik): Der Trusted-Region-Prior teilte durch `sd²`; bei gleichen Personenparametern
+  (sd = 0, typisch ab 50 Teilnehmenden, ab denen die Streuung aus den PP berechnet wird) brach die
+  Schätzung mit `DivisionByZeroError` ab. Eine Stelle entscheidet für alle Modelle
+  (`model_raschmodel::sanitize_trusted_region_sd()`, Regel siehe Korrektur oben); der Normalfall
+  bleibt bitgleich. Dabei behoben: `calculate_sd_from_past_attempts()` rief eine nicht existierende
+  globale Funktion, ein Mittelwert von 0.0 galt als „kein Mittelwert“, NaN/INF unter den PP verdarben
+  Mittelwert und Streuung. Siehe `doc/trusted-region-prior.md`.
+- CI: Die AMD-Neuerstellung vor `moodle-plugin-ci grunt` suchte das Plugin unter `local/catquiz`
+  und lief seit Moodle 5.1 (`public/`) ins Leere; grunt meldete die eingecheckten Build-Dateien als
+  veraltet. Sie wird jetzt im Komponentenverzeichnis ausgeführt, mit und ohne `public/`.
+- ERPNext-Workflow: legt im Repository von ralferlebach keine Aufgaben an
+  (`if: github.repository_owner != 'ralferlebach'`).
+- Issue #141 / mod_adaptivequiz #19 (Testlänge, 2026100909–10): Das Minimum zählt die beantworteten
+  produktiven Fragen, das Maximum alle gestellten Fragen einschließlich Pilotfragen.
+  - Unter dem Minimum gibt es kein gültiges Ergebnis mehr: Der zentrale Validator markiert jede
+    Skala mit `min_questions_not_reached` (vor allen anderen Gründen), Abschluss und
+    Ergebnisseite sind sich einig, und die Seite zeigt „nicht genügend Fragen beantwortet“ statt
+    „alle Fragen richtig“. Der laufende Schätzwert bleibt für Diagnose und Export erhalten.
+  - `maximumquestionscheck` zählt jetzt alle beantworteten Fragen (`progress::get_num_answered_questions()`).
+  - Upgrade-Schritt 2026100909: `maximumquestions` jeder CATquiz-Aktivität wird an das
+    CAT-Maximum angeglichen, weil mod_adaptivequiz ab 2026100904 (v-3.0) bzw. 2026100903
+    (Legacy) über diesem Wert keinen Fragen-Slot mehr anlegt.
+  - Export: `export_statistics_csv.php` und `export_feedback_csv.php` verlangen keine `scaleid`
+    mehr; die Skala kommt aus dem Test oder – wenn eindeutig – aus dem Kurs, sonst eine klare
+    Meldung. Der Versuchsexport enthält zusätzlich Ergebnisgrund, Slots, Wiederholungs-Slots,
+    beantwortete und produktive Fragen.
+  - Nachträgliche Prüfung: `cli/revalidate_attempts.php` beurteilt abgeschlossene Versuche nach den
+    heutigen Regeln (Probelauf ohne `--execute`). Nur Versuche, deren Antworten noch gespeichert
+    sind; andere werden gemeldet und nicht verändert. Die Noten folgen erst mit dem Regrade der
+    Aktivität (`mod/adaptivequiz/cli/regrade_results.php --resnapshot=…`), den das Skript ausgibt.
+  - Versuchsexport: Spalte `lifecycle` (running, completed_valid, completed_invalid, aborted,
+    completed_not_finalised) – wo der Versuch steht, in einem Wort.
+  - Behat `catquiz_test_length.feature`: Mit Pilotfragen (Anteil 100 %) endet der Versuch nach dem
+    Maximum von vier Fragen; Fixture `simulation_small_pilots.csv` (jedes zweite Item ein Pilot).
+- CI (Quality/PHPDoc): Der Parameter `$lazy` von `attemptfeedback::generate_feedback()` (#85)
+  fehlte im PHPDoc-Block; der PHPDoc-Checker meldete eine unvollständige Parameterliste.
+- Issue #136: `catquiz_handler::fetch_question_id()` las für den Versuchs-Trace `$attemptdata->id`
+  auch dann, wenn das übergebene Versuchsobjekt keine ID hat, und löste eine Warnung aus. Sie
+  ließ im Adapter `catquiz_item_administration_slot_reuse_test` (Zweig ALiSe-v-1.2.0-legacy)
+  rot werden. Der Trace wird jetzt nur einem Versuch mit ID zugeordnet.
+- Issue #123 (Behat `catquiz_settings.feature`): Nach dem Ändern der Anzahl der Feedbackoptionen
+  ließ sich das Formular nicht mehr speichern („No gap in the feedbackrange allowed“). Die
+  Grenzen der bisherigen Bereiche kamen mit der Anfrage zurück und wurden behalten; der neue
+  letzte Bereich überlappte sie. Beim Neuladen über die Anzahl werden jetzt alle Bereiche
+  gleichmäßig über die Skala neu verteilt, auch im übermittelten Wert, den QuickForm beim
+  Auffrischen der Elemente erneut liest.
+- Issue #85 (Behat `catquiz_graphicalsummary_modal.feature`): Die erst beim Öffnen geladenen
+  Feedback-Tabs schlugen auf der Ergebnis- und der Review-Seite fehl („Dieser Teil des Feedbacks
+  konnte nicht geladen werden“). Die Seite gab die Versuchs-ID nicht an die Tabs weiter, und
+  `Templates.replaceNodeContents()` las ein Feedback, das mit Text statt mit einem Tag beginnt,
+  als jQuery-Selektor. Beides behoben; Test für die Versuchs-ID im gerenderten Tab.
+- CI: Service-Container (PostgreSQL, MariaDB) über `mirror.gcr.io` statt Docker Hub; das
+  Selenium-Image für Behat wird vorab über den Mirror geladen (Docker-Hub-Pull-Limit).
+- mod_adaptivequiz #14 / adaptivequizcatmodel_catquiz #7: `catscale::get_ability_range()`
+  prüfte die Skalengrenzen auf Wahrheitswert; ein numerisches 0 (z. B. in einem Skalenobjekt mit
+  Float-Grenzen) fiel auf den Standardbereich -5..5 zurück. Zurückgefallen wird jetzt nur, wenn
+  eine Grenze nicht gesetzt ist. Gesetzte Grenzen ohne Bereich (obere <= untere) werden
+  unverändert gemeldet, damit die Aktivität darauf keine Note vergibt, statt auf einem
+  untergeschobenen Bereich zu bewerten. (Werte aus der Datenbank kommen als Zeichenkette „0.00“
+  und waren schon vorher wahr; das Skalenformular verlangt ohnehin eine negative Untergrenze.)
+  Die Bewertung selbst liegt bei der Aktivität: CATquiz liefert über den Adapter Score,
+  Gültigkeit und Bereich, die Aktivität rechnet 0–100 % und schreibt ins Gradebook.
+- Issue #85: Die Ergebnisseite baut nur das Hauptfeedback sofort auf; Quizverlauf,
+  Zusammenfassung, Vergleich, Lernfortschritt, Export und Pilotfragen laden erst beim Öffnen
+  ihres Tabs (`local_catquiz_render_feedback_tab`, nur lesend, ohne Session-Sperre).
+  Zugriff wie die Seite: Besitzer oder `view_users_feedback`, Lehrkraft-Tabs mit
+  `view_teacher_feedback`, ergebnisabhängige Tabs nur bei validem Ergebnis. Ladeanzeige,
+  Fehlermeldung mit „Erneut versuchen“; ein fehlschlagender Tab lässt die Seite stehen.
+  Generatoren erklären ihr Publikum (`get_audiences()`), damit keine leeren Lehrkraft-Tabs
+  entstehen. Abschaltbar über `local_catquiz/lazyfeedbacktabs` (Standard: an).
+- Issue #30 (Teil): Feedback-Tabs, die Versuchsliste und der Statistik-Shortcode tragen
+  instanzbezogene IDs (`{{uniqid}}`), sodass mehrere Instanzen auf einer Seite sich nicht
+  stören; Schüler- und Lehrkraft-Tab desselben Generators hatten dieselbe Pane-ID. Die
+  Bootstrap-5-Umstellung betrifft nur 1.3 (Moodle 4.5 ist Bootstrap 4).
+- mod_adaptivequiz #18: Frage-Modals eines abgeschlossenen Versuchs funktionieren auch, wenn
+  die Aktivität inzwischen verborgen oder eingeschränkt ist. Der Endpunkt
+  `render_question_with_response` prüfte den Modulkontext; Moodles `validate_context()` ruft
+  dafür `require_login()` mit der Aktivität auf und scheiterte für alle Teilnehmenden. Ein
+  abgeschlossener Versuch wird jetzt im Kurs geprüft (Login, Einschreibung), ein laufender
+  weiter in der Aktivität (`local\access\question_review`). Besitzer oder
+  `view_users_feedback`, Freigabe über `catquiz_showquestion` bleiben verbindlich. Eine
+  fehlende Frageverwendung meldet „Diese Frage des Versuchs ist nicht mehr verfügbar.“
+- Issue #120: Ein Versuch ohne valides Ergebnis zeigt weiter Quizverlauf,
+  Zusammenfassung und (für Berechtigte) den Export; nur ergebnisabhängige Bereiche
+  (Peer-Vergleich, Lernfortschritt, Skalenfeedback) entfallen. Die Generatoren
+  erklären ihre Abhängigkeit (`get_result_dependency()`). Neuer Export je Versuch
+  `export_attempt_csv.php` mit `resultstatus`/`resultvalid` und den gespeicherten
+  Skalenwerten samt Ablehnungsgrund; der Knopf im Export-Tab zeigte bisher auf den
+  Statistik-Export und brach mit fehlendem Parameter ab.
+- Issues #129, #128, #118: Tests ergänzt - Routing über alle sechs Strategien aus
+  dem gespeicherten Ergebnis, Range-Grenzen und gleicher Range für Kurs und Gruppe,
+  Custom-Range-Feedback über alle sechs Strategien, stabile Detailwerte. Die von
+  der Strategie ausgewählte Skala ist im Detail-Tab markiert.
+- Issue #140: Fraction 0/1 wird zentral im Validator geprüft. Eine im Versuch
+  gemessene Skala, deren produktive Items alle falsch (`fraction_all_incorrect`) oder
+  alle richtig (`fraction_all_correct`) beantwortet wurden, ist statistisch ungültig;
+  Score, SE, N und Fraction bleiben gespeichert und berichtbar. Pilot-, offene und
+  doppelt vergebene Items zählen nicht. Die sechs Strategien wenden dieselbe Regel
+  je Skala an (`feedbacksettings::filter_fraction()`) statt eigener Regeln auf der
+  Fraction des ganzen Tests; Größte Stärke und Unterste Lücke wählen nur noch unter
+  gültigen Skalen.
+- Issue #136 (Phase 1, Messung): abschaltbarer Versuchs-Trace (`attempttrace`),
+  Tabelle `local_catquiz_trace`, Export per Admin-Download und CLI mit
+  p50/p95/p99, Aufräumaufgabe. Siehe `doc/attempt-trace.md`.
+
+- `local_catquiz_attemptscale` ist in `local_catquiz_personparams` aufgegangen.
+  Die Personenparameter-Tabelle wird jetzt fortgeschrieben statt ueberschrieben –
+  eine Zeile je Schaetzung, mit Standardfehler, Itemzahl, Fraktion,
+  `isprimary`, `isvalid` und Herkunft. Gelesen wird die juengste gueltige Zeile
+  je Person, Kontext und Skala. Bestandszeilen gelten als gueltig und tragen
+  `resultsource = 'legacy'`.
+
+Wartungsrelease der 4.5-Linie. Behebt Defekte, die zuerst auf dem
+Migrationszweig gefunden wurden und hier unveraendert vorhanden waren.
+
+- Issue #100: `get_users_in_context()` im Privacy-Provider nannte die falschen
+  Nutzer – der Kursfilter erreichte das SQL nie, das Keying von
+  `get_records_sql()` fasste mehrere Versuche eines Nutzers zusammen, und die
+  Schleife las eine Eigenschaft, die ein Moodle-Nutzerobjekt nicht hat.
+- Issue #95: `local_catquiz_progress.attemptid` zeigt jetzt auf
+  `local_catquiz_attempts.id`, wie es der Fremdschluessel seit je deklariert.
+  Mit Datenmigration; Zeilen ohne CAT-Versuch bleiben unzugeordnet.
+- Issue #96: `progress::load()` uebernimmt keinen Fortschritt mehr, der einem
+  anderen Nutzer gehoert.
+- Issue #102: die Sortierung des Skalen-Feedbacks schluesselt die Skalen nach
+  `catscale.id`, bevor sie nach Namen ordnet – ein reindiziertes Array sortierte
+  vorher still in Einfuegereihenfolge.
+- Issues #99 und #103: ID-Vertraege der Skalen abgesichert – ein Skalen-Array wird
+  nach `catscale.id` geschluesselt, bevor darauf zugegriffen wird, und
+  `get_global_scale()` haelt seinen eigenen `int|array`-Vertrag ein.
+- Issue #104: Audit aller 34 `get_records_sql()`-Aufrufe; kein Aufruf haengt von
+  zufaelliger Eindeutigkeit der ersten Spalte ab. Ergebnis und Review-Checkliste
+  in `doc/dml-resultset-keying.md`.
+- Issue #97: `local_catquiz_personparams.attemptid` wird befuellt. Das Feld hatte
+  einen Fremdschluessel und einen Kommentar, der eine andere Tabelle nannte – und
+  war in jeder Zeile leer.
+
 ## 1.2.0 (interne Version 2026090553)
 
 > Das Gate war an der Manager-Seite zu streng - weniger bauen ist der Gewinn.

@@ -24,10 +24,11 @@
 
 namespace local_catquiz\teststrategy\context\loader;
 
+use local_catquiz\local\attempt_cache;
 use cache;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
-use local_catquiz\local\result\attemptscale_repository;
+use local_catquiz\local\result\personparam_repository;
 use local_catquiz\teststrategy\context\contextloaderinterface;
 use local_catquiz\teststrategy\progress;
 
@@ -98,6 +99,12 @@ class personability_loader implements contextloaderinterface {
             $this->progress->capture_preattempt_abilities($personparams);
 
             $cache->set('abilitybeforeattempt', $personparams[$context['catscaleid']]);
+            // Issue #146: also under the attempt's own key - another attempt of the session does not overwrite it.
+            attempt_cache::set(
+                'abilitybeforeattempt',
+                (int) $this->progress->get_attemptid(),
+                $personparams[$context['catscaleid']]
+            );
             // For the lowest skillgap teststrategy, we need at least the ability of the main scale.
             $this->progress->set_ability($personparams[$context['catscaleid']], $context['catscaleid']);
 
@@ -138,8 +145,26 @@ class personability_loader implements contextloaderinterface {
             $filteredparams[$pp->catscaleid] = $pp;
         }
 
+        // Issue #165: the carry-over values of all scales in one query instead of one per scale.
+        $carryovers = personparam_repository::get_latest_valid_by_scale(
+            (int) $context['userid'],
+            (int) $context['contextid'],
+            $catscaleids
+        );
+        // Issue #164: the running attempt goes on from its own intermediate estimates - only its own (same CAT
+        // attempt, person and context). Everybody else, and the next attempt, sees only reference values.
+        $own = personparam_repository::get_provisional(
+            $this->running_cat_attempt_id($context),
+            (int) $context['userid'],
+            (int) $context['contextid'],
+            $catscaleids
+        );
         $abilities = [];
         foreach ($catscaleids as $scaleid) {
+            if (isset($own[(int) $scaleid]) && $own[(int) $scaleid]->ability !== null) {
+                $abilities[$scaleid] = (float) $own[(int) $scaleid]->ability;
+                continue;
+            }
             /* The attempt history is the authoritative source for a
                carry-over start value. local_catquiz_personparams is written
                DURING an attempt (updatepersonability, filterbystandarderror), so
@@ -149,13 +174,9 @@ class personability_loader implements contextloaderinterface {
                only for scales that were validly measured, so they are preferred
                whenever one exists; personparams remains the fallback for scales
                without such a row (older attempts, never measured). */
-            $carryover = attemptscale_repository::get_latest_valid(
-                (int) $context['userid'],
-                (int) $context['contextid'],
-                (int) $scaleid
-            );
-            if ($carryover !== null && $carryover->score !== null && $carryover->score !== '') {
-                $abilities[$scaleid] = (float) $carryover->score;
+            $carryover = $carryovers[(int) $scaleid] ?? null;
+            if ($carryover !== null && $carryover->ability !== null && $carryover->ability !== '') {
+                $abilities[$scaleid] = (float) $carryover->ability;
                 continue;
             }
 
@@ -172,6 +193,19 @@ class personability_loader implements contextloaderinterface {
             }
         }
         return $abilities;
+    }
+
+    /**
+     * The CAT attempt of the running attempt, or null when there is none yet (or no attempt at all).
+     *
+     * @param array $context
+     * @return int|null
+     */
+    protected function running_cat_attempt_id(array $context): ?int {
+        if (empty($context['attemptid'])) {
+            return null;
+        }
+        return catquiz::get_cat_attempt_id((int) $context['attemptid'], $context['component'] ?? 'mod_adaptivequiz');
     }
 
     /**

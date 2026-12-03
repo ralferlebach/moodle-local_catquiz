@@ -53,6 +53,26 @@ class status {
      * @var string
      */
     const ERROR_NO_REMAINING_QUESTIONS = 'noremainingquestions';
+
+    /**
+     * No question left before the minimum number of questions was reached (issue #134).
+     */
+    const ERROR_NO_REMAINING_QUESTIONS_BEFORE_MINIMUM = 'noremainingquestionsbeforeminimum';
+
+    /**
+     * The main scale is measured precisely enough: the test ends before its maximum (mod_adaptivequiz #20).
+     *
+     * This used to be reported as "no remaining questions", which a participant cannot tell from a
+     * pool that ran dry.
+     */
+    const STOP_TARGET_PRECISION = 'stoptargetprecision';
+
+    /**
+     * Every scale the strategy measures is done - each dropped by its own stop rule - after the minimum: the test ends
+     * regularly before its maximum (issue #172). Before, it ended as a general error or as "no remaining questions",
+     * which cannot be told from a pool that ran dry.
+     */
+    const STOP_SCALES_COMPLETE = 'stopscalescomplete';
     /**
      * ERROR_TESTITEM_ALREADY_IN_RELATED_SCALE
      *
@@ -131,6 +151,12 @@ class status {
         self::ERROR_NO_ITEMS => 7,
         self::EXCEEDED_MAX_ATTEMPT_TIME => 8,
         self::CLOSED_BY_TIMELIMIT => 9,
+        self::ERROR_NO_REMAINING_QUESTIONS_BEFORE_MINIMUM => 10,
+        self::STOP_TARGET_PRECISION => 11,
+        // Issue #64: a general error is stored as such, not as "undefined". A new number; none is reused.
+        self::ERROR_GENERAL => 12,
+        // Issue #172.
+        self::STOP_SCALES_COMPLETE => 13,
     ];
 
     /**

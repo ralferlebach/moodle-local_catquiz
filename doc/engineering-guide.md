@@ -242,6 +242,17 @@ stellt, nicht nur „kein Absturz".
   bestehenden privaten Methode eingefügt, kann deren Docblock verwaisen
   (phpcs: „Missing docblock"). Nach solchen Einfügungen immer phpcs laufen lassen
   und die Docblock-Zuordnung visuell prüfen.
+- **Behat-Falle Gherkin-Cache:** Behat speichert geparste Features unter
+  `/tmp/behat_gherkin_cache` und hält einen Eintrag für frisch, solange er jünger ist als
+  die Feature-Datei. `cp -a` und `tar` erhalten die alte mtime der Quelle. Eine geänderte
+  Feature-Datei kann dann *älter* sein als ihr Cacheeintrag, und Behat führt den alten
+  Stand aus, ohne Warnung. Nach jedem Spiegeln mit erhaltenen Zeitstempeln
+  `rm -rf /tmp/behat_gherkin_cache` – aber nie, während ein Behat-Lauf läuft, sonst bricht
+  dieser beim Schreiben in den Cache ab. Ein neues Feature braucht `admin/tool/behat/cli/init.php`
+  (oder einen Eintrag in der generierten `behat.yml`), sonst findet Behat es nicht.
+- **Per AJAX geliefertes JavaScript** (`$PAGE->requires->get_end_code()`) steckt in
+  `<script>`-Tags. Vor `Templates.*NodeContents()` mit `core/fragment`
+  `processCollectedJavascript()` auspacken, sonst läuft es doppelt (#139).
 
 ---
 
@@ -249,6 +260,9 @@ stellt, nicht nur „kein Absturz".
 
 - `$plugin->release` bleibt fix (aktuell `1.1.4`); nur die interne
   `$plugin->version` wird je Auslieferung erhöht.
+- Die interne Version trägt das Datum des Auslieferungstags: `YYYYMMDDxx`, z. B.
+  `2026112300` (Vorgabe vom 23.11.2026). Am selben Tag zählt `xx` hoch; 1.3 bleibt
+  über 1.2.
 - Zwei ZIPs, oberster Ordner `catquiz/`:
   - `…-release.zip`: via `git archive`, respektiert `.gitattributes`
     (`export-ignore` schließt `.github/`, `doc/`, Tooling aus) – das deploybare
@@ -338,6 +352,102 @@ Begleitmaterial separat ausliefern.
 
 ---
 
+### Behat: nach einem Klick auf die neue Seite warten
+
+`document.readyState === "complete"` gilt auch für die alte Seite. Ein Schritt, der nach `pressButton()` sofort
+liest, prüft je nach Timing die Seite vor dem Absenden (sporadisch rot, im Rerun grün; 28.10.2026,
+`catquiz_id_namespaces.feature`). Vor dem Klick die alte Seite markieren (`window.<marker> = true`) und warten,
+bis der Marker verschwunden und die neue Seite fertig ist; ohne Seitenwechsel fehlschlagen.
+
+## 6a. Messen von Schreiblast und Golden (#177, 27.11.2026)
+
+- **DB-Schreibbytes isoliert messen:**
+  - Das WAL von PostgreSQL ist clusterweit. Laufen parallel PHPUnit-Suiten auf demselben Cluster, zählen deren
+    Schreibvorgänge mit.
+  - Benchmarks deshalb auf einem eigenen Cluster fahren:
+    - `pg_createcluster 16 bench -p 5433 --start`;
+    - Site über `fresh_site_bench.sh`.
+  - Auf MariaDB ist `Innodb_os_log_written` je Server; der Harness hat einen eigenen.
+- **Golden heißt: gleicher Datenbankstand.**
+  - Die Auswahl hängt vom Zustand des Pools ab: Item-Statistik, frühere Versuche der Person, Fähigkeiten.
+  - Zwei Läufe hintereinander auf derselben Site sind darum nicht vergleichbar, auch nicht mit demselben Code.
+  - Jeder Lauf startet von der zurückgespielten Basis:
+    - PostgreSQL: `pg_dump -Fc` und `pg_restore < datei`, über stdin, weil der Benutzer `postgres` den
+      Scratchpad nicht lesen darf;
+    - MariaDB: `bench2500.sql`;
+    - dazu immer ein Kontrolllauf alt gegen alt.
+  - Am 27.11. war die Kontrolle bitgleich mit neu. Der erste Altlauf wich ab Schritt 376 ab, obwohl der Code gleich
+    war. Ohne Kontrolle wäre das als Regression gelesen worden.
+- **Was der Dump nicht kennt, bleibt:** Eine neue Tabelle (hier `local_catquiz_progress_steps`) übersteht das
+  Zurückspielen eines älteren Dumps samt Zeilen. Vor dem Lauf `DROP TABLE IF EXISTS`; das Upgrade legt sie neu an.
+- **Lange Läufe schreiben ihre Ergebnisse stückweise.** Die erste MariaDB-Simulation bis 10.000 Antworten brach bei
+  rund 9.000 ab, am `max_allowed_packet` des Altformats, und verlor dabei alle Längen. Die Simulation schreibt
+  deshalb nach jeder Länge.
+
+---
+
+## 8. Code-Style nur im Moodle-Baum prüfen, Pakete nur nach grünem Preflight (28.11.2026)
+
+**Was passiert ist:** Host #28. Ein neuer Sprachstring stand nicht in alphabetischer Reihenfolge. Lokal meldete phpcs
+nichts, in der CI waren 13 von 16 Jobs rot. Die Regel `moodle.Files.LangFilesOrdering` greift nur, wenn phpcs die
+Datei an ihrem Ort im Moodle-Baum sieht (`lang/<sprache>/<komponente>.php` eines bekannten Plugins). Im Checkout
+bleibt sie stumm. Der Preflight hätte den Fehler gefunden, lief aber vor der Auslieferung nicht.
+
+**Werkzeuge, verbindlich:**
+- **`tools/phpcs-tree.sh <key> [--staged|--all|datei…]`:** phpcs mit moodle-cs 3.9.2 und php_codesniffer 4.0.4 wie
+  die CI, im Moodle-Baum des Spiegels. `--all` prüft die versionierten PHP-Dateien des Plugins abzüglich der Filter
+  aus `.moodle-plugin-ci.yml` (wie `moodle-plugin-ci codechecker --max-warnings 0`).
+  - Blockierend ist jeder Befund.
+  - Ausnahme Host legacy: Dort ist der Code-Style in der CI beratend, deshalb zählt nur, was gegenüber HEAD neu ist.
+- **pre-commit-Hook** `tools/git-hooks/pre-commit`, über `core.hooksPath` in allen sechs Repositories und ihren
+  Worktrees. Er prüft die gestagten PHP-Dateien im Baum; ein Commit mit neuem Befund wird abgelehnt. `--no-verify`
+  nur mit Begründung im Commit.
+- **Preflight Schritt 3b:** das ganze Plugin der blockierenden Komponenten im Baum. Ein grüner Lauf schreibt den
+  Stempel `/home/claude/preflight/last-green.txt` mit den geprüften Commits.
+- **`tools/zip-guard.sh <repo…>`** steht am Anfang jedes Paketbau-Skripts. Gebaut wird nur, wenn ein grüner Preflight
+  mit PHPUnit genau diese Commits geprüft hat und nichts seither geändert ist.
+
+**Merksätze:**
+- phpcs nie im Checkout als Abnahme werten. Ortsabhängige Regeln (Sprachdateien, Namespaces, Subplugins) sehen nur
+  den Baum.
+- Kein Paket ohne grünen Preflight für genau diese Commits. Ein Werkzeug, das nur empfohlen ist, wird unter Zeitdruck
+  ausgelassen; deshalb ist der Guard ein Abbruch, keine Warnung.
+
+**Nachtrag Audit 28.11.2026 morgens:** Ein Stempel des letzten Laufs ist kein Nachweis. Nach zwei Neustarts des
+Containers bestand der Nachweis aus drei Teilläufen; der Stempel nannte nur den letzten, und das Paket entstand mit einer
+Ausnahme (`ZIP_GUARD_ALLOW_PARTIAL`). Seitdem:
+- **`evidence.tsv`:** Jeder Preflight-Lauf schreibt je Umgebung und Suite eine Zeile, gebunden an den Satz der Commits
+  aller sechs Checkouts (`preflight.sh --setid`), mit Modus (voll/geänderte Tests) und Zusammenfassung samt
+  Übersprungenen und Unvollständigen.
+- **`tools/evidence-matrix.py <setid>`** fügt alle Läufe eines Satzes zusammen; die jüngste Zeile einer Zelle zählt,
+  ein späterer roter Lauf wird nicht von einem früheren grünen verdeckt. Der Preflight legt sie als
+  `evidence-matrix.md` ab.
+- **`zip-guard.sh`** verlangt die vollständige, grüne Matrix des aktuellen Satzes und saubere Checkouts. Ausnahmen gibt
+  es nicht mehr.
+- **`tools/repeat-test.sh <moodle> <n> <phpunit-args>`:** Wiederholungen protokollieren je Lauf jeden Test mit
+  Ergebnis, Assertions und Grund eines Übersprungs. „10-mal grün“ ohne diese Liste ist kein Nachweis.
+- **`tools/dev-up.sh`:** nach einem Neustart des Containers alle Datenbanken starten und prüfen; Stufe 4 des Preflights
+  prüft das vor der ersten Umgebung.
+
+**Nebenbefund derselben Runde:** Ein flakiger Konkurrenztest war ein echter Wettlauf im Plugin-Code. Ein Cache-Eintrag
+wurde gelöscht, während ein anderer Request ihn las; der Datei-Cache prüft erst `file_exists()` und öffnet dann.
+Abhängige Cache-Einträge deshalb nicht löschen, sondern über einen Fingerabdruck ihrer Quelle validieren
+(`catscale::hierarchy()`).
+
+**Nachtrag 30.11.2026 (#180): Teurer Cache-Eintrag, viele Leser.**
+- Ein Eintrag, dessen Aufbau Sekunden kostet, braucht einen Loader je Schlüssel: eine Sperre je Scope (Moodle Lock
+  API), unter der Sperre den Cache noch einmal lesen, die Revision vor und nach dem Laden vergleichen. Ein Fehler oder
+  ein Timeout veröffentlicht nichts und lädt nicht ohne Sperre.
+- **Static-Acceleration verdeckt Änderungen anderer Prozesse** für die ganze Dauer eines Requests. Werte, deren
+  Änderung ein Request während seines Laufs sehen muss (Revisions-Token), gehören in einen Cache ohne sie.
+- **„Fehlt, also schreibe ich einen“** ist ein Wettlauf, wenn viele gleichzeitig fehlen: Fehlendes einmal unter einer
+  Sperre anlegen.
+- **Sperr-Reihenfolge festhalten** (Itemadministration → Einstellungen eines Tests → Pool → Revisions-Token): unter einer
+  Sperre nur spätere nehmen.
+- **Konkurrenz mit echten Prozessen testen** (`tests/fixtures/concurrent_processes.php`), mit Barrieren statt Sleeps
+  (`signal()`, `wait_for()`, `first()`). Zähler je Prozess zurückgeben und auf sie prüfen, nicht auf zufällige
+  Cache-Treffer. Eine Prüfung, die nur bei einem Treffer läuft (81 oder 87 Assertions), ist keine Prüfung.
+
 ## 7. Checkliste vor Auslieferung
 
 1. Alle 7 Modell-Suiten grün (erwartete Test-/Skip-Zahlen unverändert).
@@ -346,8 +456,14 @@ Begleitmaterial separat ausliefern.
 3. FD-Abgleich neuer Item-Ableitungen; Bitgenau-Abgleich bei Refactorings.
 4. Sättigungs-Stresstest: 0 nicht-endliche Werte.
 5. Neue Fixes/Guards zahn-getestet (Rücknahme → rot).
-6. phpcs plugin-weit Exit 0.
-7. Interne Version erhöht; CHANGELOG + Session-Doku aktualisiert.
+6. phpcs plugin-weit Exit 0: ganzer Baum mit `make phpcs` (Ausschlüsse und Warnschwelle wie die CI,
+   `--max-warnings 0`), nie nur die Dateien, die man für geändert hält. Am 28.10.2026 rutschten so neun
+   Fehler in `tests/behat/behat_catquiz.php` bis in die CI.
+   Und **im Moodle-Baum** (`make phpcs` tut das seit 02.11.2026): Nur dort kennt moodle-cs die Moodle-Version
+   (auf 4.5 verstecken Attribute zwischen Docblock und Klasse die `@covers`-Angaben) und prüft die Sortierung der
+   Sprachstrings. Aus dem Arbeitsbaum gemessen war beides unsichtbar; die Main-CI von 1.2 wurde rot.
+7. Preflight grün für genau die gelieferten Commits; das Paketbau-Skript ruft `tools/zip-guard.sh` (§8).
+   Interne Version erhöht; CHANGELOG + Session-Doku aktualisiert.
 8. Beide ZIPs gebaut, Datei-/Ausschlusszahlen geprüft, präsentiert. Dabei
    sichergestellt, dass **kein** `.git`-Verzeichnis (auch kein verschachteltes)
    im Paket liegt: `unzip -l … | grep -c '/\.git/'` muss `0` sein.

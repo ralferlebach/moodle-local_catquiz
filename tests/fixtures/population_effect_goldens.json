@@ -1,0 +1,681 @@
+{
+    "0:60": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_read": false,
+                "start_source": "default",
+                "start_ability": 0
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": null
+            },
+            "ability": -0.394517
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": null
+            },
+            "ability": -0.150016
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049687
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125944
+        }
+    ],
+    "1:0": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 0,
+                "start_source": "default",
+                "start_ability": 0
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 0
+            },
+            "ability": -0.394517
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 0
+            },
+            "ability": -0.150016
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049687
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125944
+        }
+    ],
+    "1:1": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 1,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB03-06",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0,
+                "population_n": 1
+            },
+            "ability": 1.499994
+        },
+        {
+            "question": "SIMB03-10",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0,
+                "population_n": 1
+            },
+            "ability": 0.687772
+        },
+        {
+            "question": "SIMB03-04",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 1.013396
+        },
+        {
+            "question": "SIMC03-11",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.81317
+        }
+    ],
+    "25:24": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 24,
+                "start_source": "default",
+                "start_ability": 0
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 24
+            },
+            "ability": -0.394517
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 24
+            },
+            "ability": -0.150016
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049687
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125944
+        }
+    ],
+    "25:25": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 25,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.489898,
+                "population_n": 25
+            },
+            "ability": 0.315705
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.489898,
+                "population_n": 25
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "25:26": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 26,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 26
+            },
+            "ability": 0.294303
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 26
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "400:399": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 399,
+                "start_source": "default",
+                "start_ability": 0
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 399
+            },
+            "ability": -0.394517
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 399
+            },
+            "ability": -0.150016
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049687
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125944
+        }
+    ],
+    "400:400": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 400,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 400
+            },
+            "ability": 0.294303
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 400
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "400:401": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 401,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.499376,
+                "population_n": 401
+            },
+            "ability": 0.295581
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.499376,
+                "population_n": 401
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "unset:49": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 49,
+                "start_source": "default",
+                "start_ability": 0
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 49
+            },
+            "ability": -0.394517
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "default",
+                "prior_mean": 0,
+                "prior_sd": 1,
+                "population_n": 49
+            },
+            "ability": -0.150016
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049687
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125944
+        }
+    ],
+    "unset:50": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 50,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 50
+            },
+            "ability": 0.294303
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.5,
+                "population_n": 50
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "unset:51": [
+        {
+            "question": "SIMB01-18",
+            "start": {
+                "population_n": 51,
+                "start_source": "population",
+                "start_mean": 1.5,
+                "start_se": 0.121472
+            },
+            "estimation": [],
+            "ability": 0
+        },
+        {
+            "question": "SIMB02-05",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.495074,
+                "population_n": 51
+            },
+            "ability": 0.30455
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.5,
+                "prior_sd": 0.495074,
+                "population_n": 51
+            },
+            "ability": 0.167113
+        },
+        {
+            "question": "SIMA04-08",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.27669
+        },
+        {
+            "question": "SIMB02-14",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": 0.140307
+        }
+    ],
+    "unset:60:own": [
+        {
+            "question": "SIMB02-00",
+            "start": [],
+            "estimation": [],
+            "ability": -0.37
+        },
+        {
+            "question": "SIMB01-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.469344,
+                "prior_sd": 0.549807,
+                "population_n": 61
+            },
+            "ability": -0.057525
+        },
+        {
+            "question": "SIMC01-01",
+            "start": [],
+            "estimation": {
+                "prior_source": "population",
+                "prior_mean": 1.469344,
+                "prior_sd": 0.549807,
+                "population_n": 61
+            },
+            "ability": -0.149226
+        },
+        {
+            "question": "SIMA04-17",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.049143
+        },
+        {
+            "question": "SIMC02-18",
+            "start": [],
+            "estimation": {
+                "prior_source": "own",
+                "population_n": null
+            },
+            "ability": -0.125564
+        }
+    ]
+}

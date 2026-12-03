@@ -24,8 +24,10 @@
 
 namespace local_catquiz\teststrategy\feedbackgenerator;
 
+use local_catquiz\local\attempt\history_completion;
 use html_table;
 use html_table_cell;
+use html_table_row;
 use html_writer;
 use local_catquiz\catscale;
 use local_catquiz\teststrategy\feedback_helper;
@@ -52,25 +54,31 @@ class graphicalsummary extends feedbackgenerator {
     public function get_studentfeedback(array $feedbackdata): array {
         global $OUTPUT;
 
-        if (isset($feedbackdata['graphicalsummary_data'])) {
+        $rows = array_values((array) ($feedbackdata['graphicalsummary_data'] ?? []));
+        $otherscales = $feedbackdata['graphicalsummary_otherscales'] ?? [];
+        // Issue #159 (re-audit of 22.11.2026): the history of a finished attempt can lack rows of answers it had, or be
+        // missing - old data. It is completed for the display, read only (history_completion).
+        $catattemptid = $this->get_progress()->get_catattemptid();
+        if ($catattemptid) {
+            [$rows, $otherscales] = history_completion::complete($rows, $otherscales, (int) $catattemptid);
+        }
+        if ($rows) {
+            $pilots = $this->pilot_flags($rows, (array) ($feedbackdata['retention_pilots'] ?? []));
+            [$chartrows, $otherscales] = self::without_pilots($rows, $pilots, $otherscales);
             $primaryscaleid = null;
             if (array_key_exists('graphicalsummary_primaryscale', $feedbackdata)) {
                 $primaryscaleid = array_key_first($feedbackdata['graphicalsummary_primaryscale']);
             }
-            $chart = $this->render_chart(
-                $feedbackdata['graphicalsummary_data'],
-                $primaryscaleid,
-                $feedbackdata['graphicalsummary_otherscales'] ?? []
-            );
-        }
-        if (isset($feedbackdata['graphicalsummary_data'])) {
+            if ($chartrows) {
+                $chart = $this->render_chart($chartrows, $primaryscaleid, $otherscales);
+            }
             $showquestions = boolval(
                 $this
                     ->get_progress()
                     ->get_quiz_settings()
                     ->catquiz_showquestion ?? false
             );
-            $table = $this->render_table($feedbackdata['graphicalsummary_data'], $showquestions);
+            $table = $this->render_table($rows, $showquestions, $pilots, $this->has_teacherfeedbackpermission());
         }
         $globalscale = catscale::return_catscale_object($this->get_progress()->get_quiz_settings()->catquiz_catscales);
         $globalscalename = $globalscale->name;
@@ -150,6 +158,15 @@ class graphicalsummary extends feedbackgenerator {
     }
 
     /**
+     * The quiz history: the questions of the attempt one by one; no result needed. (issue #120)
+     *
+     * @return string
+     */
+    public function get_result_dependency(): string {
+        return self::DEPENDS_ON_ATTEMPT;
+    }
+
+    /**
      * Get generatorname.
      *
      * @return string
@@ -176,85 +193,58 @@ class graphicalsummary extends feedbackgenerator {
     /**
      * Load data.
      *
-     * @param int $attemptid
+     * @param int $adaptiveattemptid Id of the attempt of the component: adaptivequiz_attempt.id - not local_catquiz_attempts.id.
      * @param array $existingdata
      * @param array $newdata
      *
      * @return array|null
      *
      */
-    public function load_data(int $attemptid, array $existingdata, array $newdata): ?array {
+    public function load_data(int $adaptiveattemptid, array $existingdata, array $newdata): ?array {
         $progress = $this->get_progress();
 
         // If we already have all the data, just return them instead of adding
         // the last response again.
         $playedquestions = $progress->get_playedquestions();
-
-        if (
-            array_key_exists('graphicalsummary_data', $existingdata)
-            && count($existingdata['graphicalsummary_data']) === count($playedquestions)
-        ) {
+        $rows = $existingdata['graphicalsummary_data'] ?? [];
+        if (array_key_exists('graphicalsummary_data', $existingdata) && count($rows) === count($playedquestions)) {
             return $existingdata;
         }
 
-        $lastresponse = $progress->get_last_response();
-        if (!is_array($lastresponse) || !isset($lastresponse['qid'])) {
-            return null;
+        /* Issue #168 (decision of 21.11.2026): the history is no longer written into the feedback data with every
+           answer - the whole data were written again with each answer, and the history was most of it. The progress
+           records the state after each answer (progress::record_answer_state()); the rows are built here, when the
+           attempt ends or a running attempt is looked at. Rows stored before - an attempt that was running during
+           the update - stay as they are; a question gets its row once. */
+        $responses = $progress->get_responses();
+        $otherscales = $existingdata['graphicalsummary_otherscales'] ?? [];
+        $have = [];
+        foreach ($rows as $row) {
+            if (isset($row['id'])) {
+                $have[(string) $row['id']] = true;
+            }
         }
-
-        $playedquestions = $progress->get_playedquestions();
-        if (!array_key_exists($lastresponse['qid'], $playedquestions)) {
-            return null;
+        $added = false;
+        // Issue #177 (D): the rows hold no titles, labels or names of scales - render_table() reads them, for all rows at
+        // once, when the table is shown.
+        foreach ($progress->get_answer_history() as $entry) {
+            $qid = (string) $entry['q'];
+            if (isset($have[$qid]) || empty($playedquestions[$qid]) || !isset($responses[$qid])) {
+                continue;
+            }
+            $rows[] = $this->row_of($playedquestions[$qid], (array) $responses[$qid], $entry['a'], $existingdata);
+            foreach ((array) $entry['s'] as $scaleid => $value) {
+                $otherscales[$scaleid][] = $value;
+            }
+            $have[$qid] = true;
+            $added = true;
         }
-
-        $lastquestion = $playedquestions[$lastresponse['qid']];
-        if (empty($lastquestion)) {
+        if (!$added && !array_key_exists('graphicalsummary_data', $existingdata)) {
             return null;
         }
 
         $abilitieslist = $this->select_scales_for_report($newdata, $this->feedbacksettings, $existingdata['teststrategy']);
         $primaryscale = array_filter($abilitieslist, fn ($a) => array_key_exists('primary', $a) && $a['primary'] === true);
-
-        // Append the data from the latest response to the existing graphical summary.
-        $graphicalsummary = $existingdata['graphicalsummary_data'] ?? [];
-        $new = [];
-        $new['id'] = $lastquestion->id;
-        $new['questionname'] = $lastquestion->label;
-        // The technical CAT item label (questionname) is kept for backward
-        // compatibility; questiontitle carries the real Moodle question title so
-        // the table can show the title as primary and the label as secondary.
-        $new['questiontitle'] = $this->get_question_title((int) $lastquestion->id, (string) $lastquestion->label);
-        $new['lastresponse'] = round($lastresponse['fraction'], self::PRECISION);
-        // Store the real QUBA slot and question attempt id so the
-        // "show question" modal fetches exactly this question attempt instead of
-        // reconstructing the slot from the table row index (which is wrong after
-        // reloads, duplicate slots or missing rows). responsesummary carries the
-        // actually given answer. All three are absent for legacy attempts.
-        $new['slot'] = $lastresponse['slot'] ?? null;
-        $new['questionattemptid'] = $lastresponse['questionattemptid'] ?? null;
-        $new['responsesummary'] = $lastresponse['responsesummary'] ?? null;
-        $new['difficulty'] = $lastquestion->difficulty;
-        $new['questionscale'] = $lastquestion->catscaleid;
-        $new['questionscale_name'] = catscale::return_catscale_object(
-            $lastquestion->catscaleid
-        )->name;
-        if (
-            property_exists($lastquestion, 'fisherinformation')
-            && is_float($lastquestion->fisherinformation)
-        ) {
-            $new['fisherinformation'] = sprintf('%.2f', $lastquestion->fisherinformation);
-        } else {
-            $new['fisherinformation'] = $lastquestion->is_pilot
-                ? null
-                : $this->get_rounded_or_null($lastquestion->fisherinformation, $existingdata['catscaleid']);
-        }
-        $new['personability_after'] = round($newdata['person_ability'][$newdata['catscaleid']], self::PRECISION);
-
-        $graphicalsummary[] = $new;
-        $otherscales = $existingdata['graphicalsummary_otherscales'] ?? [];
-        foreach ($this->get_progress()->get_abilities() as $scaleid => $value) {
-            $otherscales[$scaleid][] = round($value, self::PRECISION);
-        }
 
         $teststrategyname = get_string(
             'teststrategy',
@@ -263,15 +253,122 @@ class graphicalsummary extends feedbackgenerator {
             ->get_description()
         );
 
-        $progress = $this->get_progress();
         return [
-            'graphicalsummary_data' => $graphicalsummary,
+            'graphicalsummary_data' => $rows,
             'teststrategyname' => $teststrategyname,
             'personabilities' => $progress->get_abilities(true),
             'graphicalsummary_primaryscale' => $primaryscale,
             'graphicalsummary_otherscales' => $otherscales,
             'primaryscale' => $this->get_primary_scale($existingdata, $newdata),
         ];
+    }
+
+    /**
+     * The row of the history for an answered question - as it was written with the answer up to issue #168.
+     *
+     * @param \stdClass $question The played question.
+     * @param array $response Its response in the progress.
+     * @param float|null $abilityafter The ability of the root scale after the answer (rounded).
+     * @param array $existingdata
+     * @return array
+     */
+    private function row_of(\stdClass $question, array $response, ?float $abilityafter, array $existingdata): array {
+        $new = [];
+        $new['id'] = $question->id;
+        // Issue #177 (D): no label, title or name of the scale in the stored row - texts of the question bank and of the
+        // scales, read when the table is shown (render_table()), as they are then. Rows stored before keep theirs.
+        $new['lastresponse'] = round($response['fraction'], self::PRECISION);
+        // A pilot item is shown to teachers only and kept out of the chart (decision of 2026-10-14).
+        $new['pilot'] = !empty($question->is_pilot);
+        // Store the real QUBA slot and question attempt id so the
+        // "show question" modal fetches exactly this question attempt instead of
+        // reconstructing the slot from the table row index (which is wrong after
+        // reloads, duplicate slots or missing rows). Both are absent for legacy attempts.
+        // Issue #177 (D): the given answer is not stored with the row - it is a text of the question usage, read from
+        // there when the table is shown (render_table()).
+        $new['slot'] = $response['slot'] ?? null;
+        $new['questionattemptid'] = $response['questionattemptid'] ?? null;
+        // Issue #177 (C): a number, whichever way the played question was read (the question bank or an event).
+        $new['difficulty'] = is_numeric($question->difficulty ?? null) ? (float) $question->difficulty : null;
+        $new['questionscale'] = $question->catscaleid;
+        if (
+            property_exists($question, 'fisherinformation')
+            && is_float($question->fisherinformation)
+        ) {
+            $new['fisherinformation'] = sprintf('%.2f', $question->fisherinformation);
+        } else {
+            $new['fisherinformation'] = $question->is_pilot
+                ? null
+                : $this->get_rounded_or_null((array) $question->fisherinformation, $existingdata['catscaleid']);
+        }
+        $new['personability_after'] = $abilityafter;
+        return $new;
+    }
+
+    /**
+     * Whether each row of the quiz history is a pilot item.
+     *
+     * Rows stored since 2026-10-14 carry the flag; for older rows, and for rows of the question usage whose parameters
+     * do not resolve (flag null, #157), the played pilot items of the progress tell.
+     *
+     * @param array $rows
+     * @param array $kept The flags the retention kept from the progress for rows without one (retention_pilots).
+     * @return bool[] By row index.
+     */
+    private function pilot_flags(array $rows, array $kept = []): array {
+        $pilotids = null;
+        $flags = [];
+        foreach ($rows as $index => $row) {
+            // Issue #157: a row whose parameters do not resolve says null - unknown; the played pilot items decide.
+            if (array_key_exists('pilot', $row) && $row['pilot'] !== null) {
+                $flags[$index] = (bool) $row['pilot'];
+                continue;
+            }
+            // Issue #159 (re-audit 01.12.2026 evening): after the retention the progress is rebuilt from the stored
+            // history - it knows no more than the row. Then the status stays unknown (null), never "no pilot" -
+            // unless the retention kept it from the progress (re-audit of 02.12.2026).
+            if ($this->get_progress()->is_historical()) {
+                $id = isset($row['id']) ? (string) $row['id'] : null;
+                $flags[$index] = $id !== null && array_key_exists($id, $kept) ? (bool) $kept[$id] : null;
+                continue;
+            }
+            if ($pilotids === null) {
+                $pilotids = array_map('intval', array_keys($this->get_progress()->get_played_pilot_questions()));
+            }
+            $flags[$index] = isset($row['id']) && in_array((int) $row['id'], $pilotids, true);
+        }
+        return $flags;
+    }
+
+    /**
+     * The rows and the series of the other scales without the pilot items, for the chart.
+     *
+     * A series of another scale has one value per row from the row where the scale first appeared:
+     * it is aligned with the end of the rows.
+     *
+     * @param array $rows
+     * @param bool[] $pilots By row index.
+     * @param array $otherscales Values by scale id.
+     * @return array [rows, otherscales]
+     */
+    public static function without_pilots(array $rows, array $pilots, array $otherscales): array {
+        $keep = [];
+        foreach (array_values($rows) as $index => $row) {
+            if (empty($pilots[$index])) {
+                $keep[] = $index;
+            }
+        }
+        $chartrows = array_map(fn($index) => $rows[$index], $keep);
+        $series = [];
+        foreach ($otherscales as $scaleid => $values) {
+            $values = array_values($values);
+            $offset = count($rows) - count($values);
+            $series[$scaleid] = array_values(array_filter(
+                array_map(fn($index) => $index - $offset >= 0 ? ($values[$index - $offset] ?? null) : false, $keep),
+                fn($value) => $value !== false
+            ));
+        }
+        return [$chartrows, $series];
     }
 
     /**
@@ -289,21 +386,24 @@ class graphicalsummary extends feedbackgenerator {
         $chart = new \core\chart_line();
         $chart->set_smooth(true); // Calling set_smooth() passing true as parameter, will display smooth lines.
 
-        $hasnewabilities = array_key_exists('personability_after', $data[0]);
-        if ($hasnewabilities) {
-            $abilitiesafter = array_map(fn($round) => $round['personability_after'] ?? null, $data);
-            $abilitiesafterchart = new \core\chart_series(
-                get_string('abilityinglobalscale', 'local_catquiz'),
-                $abilitiesafter
-            );
-            $chart->add_series($abilitiesafterchart);
-        } else {
-            $abilities = array_map(fn($round) => $round['personability'] ?? null, $data);
-            $abilitieschart = new \core\chart_series(
-                get_string('abilityintestedscale', 'local_catquiz'),
-                $abilities
-            );
-            $chart->add_series($abilitieschart);
+        /* Issue #152: rows stored since personability_after existed carry the ability in the global scale, older rows
+           the ability in the tested scale as personability. They are different values: each has its own series, and a
+           row without it is a gap - nothing is carried over from the other. Before, the format of the first row
+           decided for all, and the branch of the older format ended in a TypeError. */
+        $abilitiesafter = array_map(fn($round) => $round['personability_after'] ?? null, $data);
+        $abilities = array_map(
+            fn($round) => array_key_exists('personability_after', $round) ? null : ($round['personability'] ?? null),
+            $data
+        );
+        $hasvalue = fn(array $values): bool => (bool) array_filter($values, fn($value) => $value !== null);
+        $series = 0;
+        if ($hasvalue($abilitiesafter)) {
+            $chart->add_series(new \core\chart_series(get_string('abilityinglobalscale', 'local_catquiz'), $abilitiesafter));
+            $series++;
+        }
+        if ($hasvalue($abilities)) {
+            $chart->add_series(new \core\chart_series(get_string('abilityintestedscale', 'local_catquiz'), $abilities));
+            $series++;
         }
 
         $globalscaleid = $this->get_progress()->get_quiz_settings()->catquiz_catscales;
@@ -318,9 +418,15 @@ class graphicalsummary extends feedbackgenerator {
                 $primaryvalues
             );
             $chart->add_series($primarychart);
+            $series++;
+        }
+        if (!$series) {
+            // No ability in any row: no chart, the table says what was asked.
+            return '';
         }
 
-        $chart->set_labels(range(1, count($abilitiesafter)));
+        // One label per row (issue #152: the labels counted $abilitiesafter, which the older format never set).
+        $chart->set_labels(range(1, count($data)));
 
         return html_writer::tag('div', $OUTPUT->render_chart($chart, false), ['dir' => 'ltr']);
     }
@@ -328,12 +434,17 @@ class graphicalsummary extends feedbackgenerator {
     /**
      * Render a table with data that do not fit in the chart
      *
+     * Pilot items are shown to teachers only: without a number - the numbers follow the chart, which
+     * leaves them out -, with a grey verdict and without an ability, since they do not change it.
+     *
      * @param array $data The feedback data
      * @param bool $viewquestion Adds links and modal to display questions.
+     * @param array $pilots Whether each row is a pilot item, by row index: true, false, or null for not known (#159).
+     * @param bool $showpilots Whether pilot items are shown (teachers).
      * @return ?string If all required data are present, the rendered HTML table.
      */
-    private function render_table($data, $viewquestion = true): ?string {
-        if (! array_key_exists('id', $data[0])) {
+    private function render_table($data, $viewquestion = true, array $pilots = [], bool $showpilots = false): ?string {
+        if (!$data || ! array_key_exists('id', $data[0])) {
             return null;
         }
 
@@ -385,11 +496,35 @@ class graphicalsummary extends feedbackgenerator {
         // id were persisted) against the real question usage instead of guessing
         // the slot from the row index. Built once for the whole table.
         $slotmap = $this->build_slot_map_from_quba();
+        // Issue #177 (D): the given answers by question attempt, from the same usage.
+        $summaries = [];
+        foreach ($slotmap as $occurrencesofquestion) {
+            foreach ($occurrencesofquestion as $entry) {
+                $summaries[$entry['questionattemptid']] = $entry['responsesummary'];
+            }
+        }
+        // Issue #177 (D): the texts a row does not hold - the name of the question version its slot used, the label of
+        // the item, the name of the scale - for all rows at once.
+        $versionnames = [];
+        foreach ($slotmap as $occurrencesofquestion) {
+            foreach ($occurrencesofquestion as $entry) {
+                $versionnames[(int) $entry['questionattemptid']] = $entry['name'];
+            }
+        }
+        [$labels, $titles, $scalenames] = self::texts_of_the_rows($data);
         $occurrences = [];
+        $number = 0;
         foreach ($data as $index => $values) {
+            $ispilot = !empty($pilots[$index]);
+            // Issue #159: whether it was a pilot question is not known (null) - shown as such, not counted.
+            $unknown = array_key_exists($index, $pilots) && $pilots[$index] === null;
+            if ($ispilot && !$showpilots) {
+                continue;
+            }
             $slot = $values['slot'] ?? null;
             $questionattemptid = $values['questionattemptid'] ?? null;
-            $resolvedtitle = $values['questiontitle'] ?? null;
+            $resolvedtitle = $values['questiontitle']
+                ?? (is_numeric($questionattemptid) ? ($versionnames[(int) $questionattemptid] ?? null) : null);
             $questionid = isset($values['id']) ? (int) $values['id'] : null;
             if ($questionid !== null && ($slot === null || $questionattemptid === null)) {
                 $occurrence = $occurrences[$questionid] ?? 0;
@@ -421,6 +556,11 @@ class graphicalsummary extends feedbackgenerator {
                 $responsestring = get_string('feedback_table_answerpartlycorrect', 'local_catquiz');
                 $iconclass = 'fa-solid fa-triangle-exclamation text-warning';
             }
+            if ($ispilot) {
+                // Grey: the verdict is shown, but it does not count.
+                $iconclass = preg_replace('/\btext-(success|danger|warning)\b/', 'text-secondary', $iconclass);
+                $responsestring .= ' (' . get_string('feedback_table_pilot', 'local_catquiz') . ')';
+            }
 
             $correctnesscell = null;
             if ($showresponse) {
@@ -435,7 +575,8 @@ class graphicalsummary extends feedbackgenerator {
                     ['class' => 'sr-only catquiz-response-verdict']
                 );
 
-                $responsesummary = $values['responsesummary'] ?? null;
+                // A row stored before #177 may hold the given answer; else it is the one of the question usage.
+                $responsesummary = $values['responsesummary'] ?? ($summaries[(int) $questionattemptid] ?? null);
                 if ($responsesummary !== null && $responsesummary !== '') {
                     $answerhtml = format_text(
                         $responsesummary,
@@ -460,8 +601,8 @@ class graphicalsummary extends feedbackgenerator {
             // Question column: the real Moodle question title as primary text and
             // the technical CAT item label as secondary information. Legacy rows
             // without a stored title fall back to the label.
-            $title = (string) ($resolvedtitle ?? $values['questionname']);
-            $itemlabel = (string) $values['questionname'];
+            $itemlabel = (string) ($values['questionname'] ?? ($labels[(int) ($values['id'] ?? 0)] ?? ''));
+            $title = (string) ($resolvedtitle ?? ($titles[(int) ($values['id'] ?? 0)] ?? $itemlabel));
             $questionhtml = html_writer::tag('span', s($title), ['class' => 'catquiz-question-title']);
             if ($itemlabel !== '' && $itemlabel !== $title) {
                 $questionhtml .= html_writer::empty_tag('br')
@@ -476,16 +617,37 @@ class graphicalsummary extends feedbackgenerator {
             $questioncell = $viewquestion
                 ? html_writer::tag('span', $questionhtml, ['class' => 'clickable'] + $dataattributes)
                 : $questionhtml;
+            if ($ispilot) {
+                $numbercell = new html_table_cell(
+                    html_writer::tag('span', get_string('feedback_table_pilot', 'local_catquiz'), ['class' => 'sr-only'])
+                );
+            } else if ($unknown) {
+                $unknowntext = get_string('feedback_table_pilotunknown', 'local_catquiz');
+                $numbercell = new html_table_cell(
+                    html_writer::tag('span', '?', ['aria-hidden' => 'true', 'title' => $unknowntext])
+                    . html_writer::tag('span', $unknowntext, ['class' => 'sr-only catquiz-pilot-unknown'])
+                );
+            } else {
+                $numbercell = new html_table_cell((string) ++$number);
+            }
+            // Rows of the older format carry the ability as personability (issue #152).
+            $ability = $values['personability_after'] ?? $values['personability'] ?? null;
+            // A row completed for the display (issue #159): the ability after the answer was not stored.
+            $notrecorded = html_writer::tag(
+                'span',
+                get_string('feedback_table_notrecorded', 'local_catquiz'),
+                ['class' => 'text-muted']
+            );
             $newrow = [
-                $index + 1,
+                $numbercell,
             ];
             if ($correctnesscell !== null) {
                 $newrow[] = $correctnesscell;
             }
             $newrow = array_merge($newrow, [
                 $questioncell,
-                $values['questionscale_name'],
-                sprintf('%.2f', $values['personability_after']),
+                $values['questionscale_name'] ?? ($scalenames[(int) ($values['questionscale'] ?? 0)] ?? ''),
+                $ispilot ? '' : ($ability !== null ? sprintf('%.2f', $ability) : (!empty($values['source']) ? $notrecorded : '')),
             ]);
 
             if ($viewquestion) {
@@ -505,7 +667,11 @@ class graphicalsummary extends feedbackgenerator {
                 $searchcol->attributes = ['class' => 'questionbutton catquiz-col-action'];
                 $newrow[] = $searchcol;
             }
-            $tabledata[] = $newrow;
+            $row = new html_table_row($newrow);
+            if ($ispilot) {
+                $row->attributes['class'] = 'catquiz-pilot-row text-muted';
+            }
+            $tabledata[] = $row;
         }
         $table->data = $tabledata;
         return html_writer::div(
@@ -515,21 +681,60 @@ class graphicalsummary extends feedbackgenerator {
     }
 
     /**
-     * Returns the real Moodle question title for a question id, falling back to
-     * the CAT item label if the question can no longer be loaded.
+     * The texts the rows of the history do not hold themselves (issue #177, D): the label of each item (the idnumber of
+     * its question bank entry), the title of each question and the name of each scale - three queries for the table.
      *
-     * @param int $questionid
-     * @param string $fallback
-     * @return string
+     * @param array $rows
+     * @return array [question id => label, question id => title, scale id => name]
      */
-    private function get_question_title(int $questionid, string $fallback): string {
-        try {
-            $question = \question_bank::load_question($questionid);
-            $name = $question->name ?? '';
-            return $name !== '' ? $name : $fallback;
-        } catch (\Throwable $e) {
-            return $fallback;
+    private static function texts_of_the_rows(array $rows): array {
+        global $DB;
+        $questionids = [];
+        $scaleids = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            if (!empty($row['id']) && (!isset($row['questionname']) || !isset($row['questiontitle']))) {
+                $questionids[(int) $row['id']] = true;
+            }
+            if (!isset($row['questionscale_name']) && !empty($row['questionscale'])) {
+                $scaleids[(int) $row['questionscale']] = true;
+            }
         }
+        $labels = [];
+        $titles = [];
+        foreach (array_chunk(array_keys($questionids), 1000) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk);
+            $labels += $DB->get_records_sql_menu(
+                "SELECT qv.questionid, qbe.idnumber
+                   FROM {question_versions} qv
+                   JOIN {question_bank_entries} qbe ON qbe.id = qv.questionbankentryid
+                  WHERE qv.questionid $insql",
+                $params
+            );
+            $titles += self::question_titles($chunk);
+        }
+        $scalenames = [];
+        if ($scaleids) {
+            $scalenames = $DB->get_records_list('local_catquiz_catscales', 'id', array_keys($scaleids), '', 'id, name');
+            $scalenames = array_map(fn($scale) => (string) $scale->name, $scalenames);
+        }
+        return [$labels, $titles, $scalenames];
+    }
+
+    /**
+     * The titles of the given questions, in one query; a question that is gone is left out (its row keeps the label).
+     *
+     * @param int[] $questionids
+     * @return array Question id => name.
+     */
+    private static function question_titles(array $questionids): array {
+        global $DB;
+        $titles = [];
+        foreach (array_chunk(array_values(array_unique($questionids)), 1000) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk);
+            $titles += $DB->get_records_select_menu('question', "id $insql", $params, '', 'id, name');
+        }
+        return $titles;
     }
 
     /**
@@ -540,7 +745,7 @@ class graphicalsummary extends feedbackgenerator {
      * rather than by guessing the slot from the table row index. Loaded once per
      * table, so no N+1 usage/DB lookups are issued per row.
      *
-     * @return array<int, array<int, array{slot: int, questionattemptid: int, name: string}>>
+     * @return array<int, array<int, array{slot: int, questionattemptid: int, name: string, responsesummary: ?string}>>
      */
     private function build_slot_map_from_quba(): array {
         global $DB;
@@ -551,19 +756,44 @@ class graphicalsummary extends feedbackgenerator {
             if (!$attempt) {
                 return $map;
             }
-            $quba = \question_engine::load_questions_usage_by_activity($attempt->uniqueid);
-            foreach ($quba->get_slots() as $slot) {
-                $qa = $quba->get_question_attempt($slot);
-                $question = $qa->get_question();
-                $map[(int) $question->id][] = [
-                    'slot' => (int) $slot,
-                    'questionattemptid' => (int) $qa->get_database_id(),
-                    'name' => (string) $question->name,
-                ];
-            }
+            return self::slot_map_of_usage((int) $attempt->uniqueid);
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * The slots of a question usage by question, with the question attempt and the name of the question version.
+     *
+     * Critical-friend re-audit of 23.11.2026: one query. Loading the usage loaded the definition of every question
+     * (625 answers, cold caches: some 3.700 queries for the result page).
+     *
+     * @param int $usageid
+     * Issue #177 (D): with the response summary the usage keeps for each question attempt - the text the history
+     * shows, read from the usage instead of a copy in the progress.
+     *
+     * @return array<int, array<int, array{slot: int, questionattemptid: int, name: string, responsesummary: ?string}>>
+     */
+    public static function slot_map_of_usage(int $usageid): array {
+        global $DB;
+        $map = [];
+        $records = $DB->get_recordset_sql(
+            'SELECT qa.id, qa.slot, qa.questionid, q.name, qa.responsesummary
+               FROM {question_attempts} qa
+               JOIN {question} q ON q.id = qa.questionid
+              WHERE qa.questionusageid = :usage
+           ORDER BY qa.slot',
+            ['usage' => $usageid]
+        );
+        foreach ($records as $record) {
+            $map[(int) $record->questionid][] = [
+                'slot' => (int) $record->slot,
+                'questionattemptid' => (int) $record->id,
+                'name' => (string) $record->name,
+                'responsesummary' => $record->responsesummary === null ? null : (string) $record->responsesummary,
+            ];
+        }
+        $records->close();
         return $map;
     }
 }

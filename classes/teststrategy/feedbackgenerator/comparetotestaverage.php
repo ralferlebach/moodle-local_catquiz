@@ -29,9 +29,7 @@ use core\chart_series;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\feedback\feedbackclass;
-use local_catquiz\local\model\model_item_param;
-use local_catquiz\local\model\model_model;
-use local_catquiz\local\model\model_strategy;
+use local_catquiz\local\statistics\chart_output;
 use local_catquiz\teststrategy\feedback_helper;
 use local_catquiz\teststrategy\feedbackgenerator;
 use local_catquiz\teststrategy\feedbacksettings;
@@ -198,8 +196,9 @@ class comparetotestaverage extends feedbackgenerator {
         $lowestlimitkey = "feedback_scaleid_limit_lower_" . $catscaleid . "_1";
         $highestlimitkey = "feedback_scaleid_limit_upper_" . $catscaleid . "_" . $numberoffeedbackoptions;
 
-        $rangestart = (float) $quizsettings->$lowestlimitkey;
-        $rangeend = (float) $quizsettings->$highestlimitkey;
+        // A scale without feedback ranges has neither key; that is the error below, not a warning.
+        $rangestart = (float) ($quizsettings->$lowestlimitkey ?? 0);
+        $rangeend = (float) ($quizsettings->$highestlimitkey ?? 0);
 
         if (!($rangeend > $rangestart)) {
             throw new \moodle_exception('error:minmaxrangeequal', 'local_catquiz');
@@ -209,15 +208,17 @@ class comparetotestaverage extends feedbackgenerator {
             $lowerlimitkey = "feedback_scaleid_limit_lower_" . $catscaleid . "_" . $i;
             $upperlimitkey = "feedback_scaleid_limit_upper_" . $catscaleid . "_" . $i;
 
-            $lowerlimit = (float) $quizsettings->$lowerlimitkey;
-            $upperlimit = (float) $quizsettings->$upperlimitkey;
+            $lowerlimit = (float) ($quizsettings->$lowerlimitkey ?? $rangestart);
+            $upperlimit = (float) ($quizsettings->$upperlimitkey ?? $rangeend);
 
             $lowerpercentage = (($lowerlimit - $rangestart) / ($rangeend - $rangestart)) * 100 + $gradient;
             $upperpercentage = (($upperlimit - $rangestart) / ($rangeend - $rangestart)) * 100 - $gradient;
 
+            // A range without a chosen colour gets the colour the form offers for its position, not a
+            // warning: this runs with every answer, inside the selection of the next question.
             $colorkey = 'wb_colourpicker_' . $catscaleid . '_' . $i;
-            $colorname = $quizsettings->$colorkey;
-            $colorvalue = $colorarray[$colorname];
+            $colorname = $quizsettings->$colorkey ?? (array_keys($colorarray)[$i - 1] ?? null);
+            $colorvalue = $colorarray[$colorname] ?? reset($colorarray);
 
             $output .= "{$colorvalue} {$lowerpercentage}%, ";
             $output .= "{$colorvalue} {$upperpercentage}%, ";
@@ -229,39 +230,98 @@ class comparetotestaverage extends feedbackgenerator {
 
 
     /**
-     * Load data.
+     * The fields of the comparison that depend on other people (issue #166).
      *
-     * @param int $attemptid
+     * They are computed once, when the attempt has ended (peer_data(), from attempt_finalizer) - never with every
+     * answer: the peer population is not needed to go on with the attempt. A stored attempt that has them keeps them.
+     */
+    public const PEER_KEYS = [
+        'testaverageability',
+        'testaverageposition',
+        'comparisontext',
+        'comparetotestaverage_has_worse',
+        'comparetotestaverage_has_enough_peers',
+    ];
+
+    /**
+     * Loads the data of the comparison that do not depend on other people - with every answer.
+     *
+     * Issue #166: the peer comparison (get_peer_comparison_stats(), the text and the position of the average) left
+     * this path; peer_data() adds it at the end of the attempt. What stays is what the attempt itself decides: its
+     * ability on the scale, the colour bar, the legend, the abilities per scale (personabilities_abilities).
+     *
+     * @param int $adaptiveattemptid Id of the attempt of the component: adaptivequiz_attempt.id.
      * @param array $existingdata
      * @param array $newdata
      *
      * @return array|null
      *
      */
-    public function load_data(int $attemptid, array $existingdata, array $newdata): ?array {
+    public function load_data(int $adaptiveattemptid, array $existingdata, array $newdata): ?array {
+        $state = $this->scale_state();
+        if ($state === null) {
+            return [];
+        }
+        [$catscaleid, $ability, $abilityrange, $quizsettings] = $state;
+        $catscale = catscale::return_catscale_object($catscaleid);
+        $abilityinrange = feedbacksettings::sanitize_range_min_max(
+            $ability,
+            $abilityrange['minscalevalue'],
+            $abilityrange['maxscalevalue']
+        );
+        if (!($abilityrange['minscalevalue'] < $abilityrange['maxscalevalue'])) {
+            throw new \moodle_exception('error:minmaxrangeequal', 'local_catquiz');
+        }
+        $scalingfactor = 1 / ((float) $abilityrange['maxscalevalue'] - (float) $abilityrange['minscalevalue']) * 100;
+        $userabilityposition = $scalingfactor * (-(float) $abilityrange['minscalevalue'] + $abilityinrange);
+
+        return [
+            'contextid' => $existingdata['contextid'],
+            'userability' => sprintf('%.2f', $abilityinrange),
+            'userabilityposition' => $userabilityposition,
+            'colorbar' => [
+                'colorgradestring' => $this->get_colorgradientstring((object) $quizsettings, $catscaleid),
+            ],
+            'colorbarlegend' => [
+                'feedbackbarlegend' => feedback_helper::get_colorbarlegend((object) $quizsettings, $catscaleid),
+            ],
+            'currentability' => get_string('currentability', 'local_catquiz', $catscale->name),
+            'currentabilityfellowstudents' => get_string('currentabilityfellowstudents', 'local_catquiz', $catscale->name),
+            'lowerscalelimit' => $abilityrange['minscalevalue'],
+            'upperscalelimit' => $abilityrange['maxscalevalue'],
+            'middle' => ($abilityrange['minscalevalue'] + $abilityrange['maxscalevalue']) / 2,
+            'personabilities_abilities' => $this->get_restructured_abilities($existingdata, $newdata),
+        ];
+    }
+
+    /**
+     * The comparison with the other people of the test: computed once, at the end of the attempt (issue #166).
+     *
+     * The same rule as before: the latest admissible value of every other person in the CAT context and on the
+     * scale (catquiz::get_peer_comparison_stats(), issue #164), midrank percentile, mean in the range of the scale -
+     * at the ability the attempt ended with.
+     *
+     * @param int $adaptiveattemptid adaptivequiz_attempt.id
+     * @param array $data The stored data of the attempt: contextid, se.
+     * @return array|null PEER_KEYS with their values; null without an ability on the scale.
+     */
+    public function peer_data(int $adaptiveattemptid, array $data): ?array {
         global $DB;
-        $progress = $this->get_progress();
-        $quizsettings = $progress->get_quiz_settings();
-
-        if (!$progress->get_playedquestions()) {
-            return [];
+        $this->set_attempt($adaptiveattemptid, (int) ($data['contextid'] ?? 0));
+        $state = $this->scale_state();
+        if ($state === null) {
+            return null;
         }
-
-        $catscaleid = $quizsettings->catquiz_catscales;
-        $abilities = $progress->get_abilities();
-        if (!array_key_exists($catscaleid, $abilities)) {
-            return [];
-        }
-        $ability = $abilities[$catscaleid];
+        [$catscaleid, $ability, $abilityrange] = $state;
 
         // Compute the peer comparison against a context-true reference
         // group via SQL aggregates: same context and scale, exactly one value per
         // person, the compared user excluded. This replaces loading every
         // personparam into PHP, computing a mean that included the user, and a
         // percentile that ignored ties.
-        $attemptuserid = (int) $DB->get_field('adaptivequiz_attempt', 'userid', ['id' => $attemptid]);
+        $attemptuserid = (int) $DB->get_field('adaptivequiz_attempt', 'userid', ['id' => $adaptiveattemptid]);
         $stats = catquiz::get_peer_comparison_stats(
-            (int) $existingdata['contextid'],
+            (int) $data['contextid'],
             (int) $catscaleid,
             round($ability, 4),
             $attemptuserid
@@ -278,34 +338,32 @@ class comparetotestaverage extends feedbackgenerator {
 
         $testaverage = $npeers > 0 ? (float) $stats->meanvalue : 0;
 
-        $catscaleclass = new catscale($catscaleid);
-        $abilityrange = $catscaleclass->get_ability_range();
-        $middle = ($abilityrange['minscalevalue'] + $abilityrange['maxscalevalue']) / 2;
-
         $testaverageinrange = feedbacksettings::sanitize_range_min_max(
             $testaverage,
             $abilityrange['minscalevalue'],
             $abilityrange['maxscalevalue']
         );
-
         $abilityinrange = feedbacksettings::sanitize_range_min_max(
             $ability,
             $abilityrange['minscalevalue'],
             $abilityrange['maxscalevalue']
         );
-
         if (!($abilityrange['minscalevalue'] < $abilityrange['maxscalevalue'])) {
             throw new \moodle_exception('error:minmaxrangeequal', 'local_catquiz');
         }
         $scalingfactor = 1 / ((float) $abilityrange['maxscalevalue'] - (float) $abilityrange['minscalevalue']) * 100;
         $testaverageposition = $scalingfactor * (-(float) $abilityrange['minscalevalue'] + $testaverageinrange);
-        $userabilityposition = $scalingfactor * (-(float) $abilityrange['minscalevalue'] + $abilityinrange);
         $betterthan = '';
         if (round($quantile, 0) >= self::MIN_BETTER_THAN_LIMIT) {
             $betterthan = get_string('feedbackcomparison_betterthan', 'local_catquiz', ['quantile' => round($quantile, 0)]);
         }
 
         $hasenoughpeers = $npeers >= self::get_min_peers();
+        // The standard error the attempt ended with; stored, an infinite one is -1 (catquiz::replace_inf_with_minusone()).
+        $se = (float) ($data['se'][$catscaleid] ?? INF);
+        if ($se == -1.0) {
+            $se = INF;
+        }
         $text = get_string(
             $hasenoughpeers ? 'feedbackcomparetoaverage' : 'feedbackcomparetoaverage_nopeers',
             'local_catquiz',
@@ -313,7 +371,7 @@ class comparetotestaverage extends feedbackgenerator {
                 'betterthan' => $betterthan,
                 'quotedscale' => $catscale->name,
                 'ability_global' => feedback_helper::localize_float($abilityinrange),
-                'se_global' => feedback_helper::localize_float($newdata['se'][$catscaleid]),
+                'se_global' => feedback_helper::localize_float($se),
                 'average_ability' => feedback_helper::localize_float($testaverageinrange),
                 'scale_min' => feedback_helper::localize_float($abilityrange['minscalevalue']),
                 'scale_max' => feedback_helper::localize_float($abilityrange['maxscalevalue']),
@@ -321,27 +379,73 @@ class comparetotestaverage extends feedbackgenerator {
         );
 
         return [
-            'contextid' => $existingdata['contextid'],
             'testaverageability' => sprintf('%.2f', $testaverageinrange),
-            'userability' => sprintf('%.2f', $abilityinrange),
             'testaverageposition' => $testaverageposition,
-            'userabilityposition' => $userabilityposition,
             'comparisontext' => $text,
-            'colorbar' => [
-                'colorgradestring' => $this->get_colorgradientstring((object) $quizsettings, $catscaleid),
-            ],
-            'colorbarlegend' => [
-                'feedbackbarlegend' => feedback_helper::get_colorbarlegend((object) $quizsettings, $catscaleid),
-            ],
-            'currentability' => get_string('currentability', 'local_catquiz', $catscale->name),
-            'currentabilityfellowstudents' => get_string('currentabilityfellowstudents', 'local_catquiz', $catscale->name),
-            'lowerscalelimit' => $abilityrange['minscalevalue'],
-            'upperscalelimit' => $abilityrange['maxscalevalue'],
-            'middle' => $middle,
             'comparetotestaverage_has_worse' => (int) $stats->lowercount > 0,
             'comparetotestaverage_has_enough_peers' => $hasenoughpeers,
-            'personabilities_abilities' => $this->get_restructured_abilities($existingdata, $newdata),
         ];
+    }
+
+    /**
+     * The scale of the comparison, the ability on it and the range of the scale; null when there is nothing to compare.
+     *
+     * @return array|null [scaleid, ability, ability range, quiz settings]
+     */
+    private function scale_state(): ?array {
+        $progress = $this->get_progress();
+        $quizsettings = $progress->get_quiz_settings();
+        if (!$progress->get_playedquestions()) {
+            return null;
+        }
+        $catscaleid = $quizsettings->catquiz_catscales;
+        $abilities = $progress->get_abilities();
+        if (!array_key_exists($catscaleid, $abilities)) {
+            return null;
+        }
+        $abilityrange = (new catscale($catscaleid))->get_ability_range();
+        return [(int) $catscaleid, (float) $abilities[$catscaleid], $abilityrange, $quizsettings];
+    }
+
+    /**
+     * The feedback, with the comparison of the attempt (issue #166).
+     *
+     * Data without the comparison - the snapshot of a session written before the end, or an attempt whose end added
+     * none - take it from the stored attempt; an ended attempt without one gets it now, stored once.
+     *
+     * @param array $feedbackdata
+     * @return array
+     */
+    public function get_feedback(array $feedbackdata): array {
+        return parent::get_feedback($this->with_comparison($feedbackdata));
+    }
+
+    /**
+     * Whether the data carry what the comparison needs - the comparison taken as get_feedback() takes it, so a lazy tab
+     * is offered exactly when its content will be there (issue #166).
+     *
+     * @param array $feedbackdata
+     * @return bool
+     */
+    public function has_data_for(array $feedbackdata): bool {
+        return parent::has_data_for($this->with_comparison($feedbackdata));
+    }
+
+    /**
+     * The data with the comparison: as they are, or with the one stored with the attempt (computed once for an ended
+     * attempt without one).
+     *
+     * @param array $feedbackdata
+     * @return array
+     */
+    private function with_comparison(array $feedbackdata): array {
+        if (!array_key_exists('testaverageability', $feedbackdata) && !empty($feedbackdata['attemptid'])) {
+            $peer = \local_catquiz\output\attemptfeedback::peer_comparison_of((int) $feedbackdata['attemptid']);
+            if ($peer) {
+                $feedbackdata = array_merge($feedbackdata, $peer);
+            }
+        }
+        return $feedbackdata;
     }
 
     /**
@@ -355,7 +459,7 @@ class comparetotestaverage extends feedbackgenerator {
      *
      */
     private function render_abilityprofile_chart(array $initialcontext, array $primarycatscale) {
-        global $OUTPUT, $DB;
+        global $DB;
 
         $abilitysteps = [];
         $abilitystep = 0.25;
@@ -371,90 +475,91 @@ class comparetotestaverage extends feedbackgenerator {
         for ($i = $ll + $abilitystep; $i <= ($ul - $abilitystep); $i += $interval) {
             $abilitysteps[] = $i;
         }
-        $items = $this->feedbackhelper->get_testitems_for_catscale($primarycatscale['id'], $initialcontext['contextid'], true);
-        // Prepare data for test information line.
+        // The test information line, from the items with parameters. Issue #150: it may be missing - an empty
+        // pool, only pilot items, parameters not calculated yet - and then it is left out, not invented; the bars
+        // do not depend on it. Re-audit 27.10.2026: why it is missing, for the scale and CAT context of the attempt.
+        $testinfodata = $this->feedbackhelper->testinfo_for_scale(
+            (int) $primarycatscale['id'],
+            (int) $initialcontext['contextid'],
+            $abilitysteps
+        );
+        $testinfo = $testinfodata['values'];
 
-        $models = model_strategy::get_installed_models();
-        $fisherinfos = [];
-        foreach ($items as $item) {
-            // We can not calculate the fisher information for items without a model.
-            if (!$item->model) {
-                continue;
-            }
-            $itemparam = model_item_param::from_record($item);
-            $model = model_model::get_instance($item->model);
-            $params = $itemparam->get_params_array();
-            foreach ($abilitysteps as $ability) {
-                $fisherinformation = $model->fisher_info(
-                    ['ability' => $ability],
-                    $params
-                );
-                $stringkey = strval($ability);
-
-                if (!isset($fisherinfos[$stringkey])) {
-                    $fisherinfos[$stringkey] = $fisherinformation;
-                } else {
-                    $fisherinfos[$stringkey] += $fisherinformation;
-                }
-            }
-        }
-
-        $fisherinfos = $this->feedbackhelper->get_fisherinfos_of_items($items, $models, $abilitysteps);
         // Prepare data for scorecounter bars.
         // Scope the histogram to the current CAT context so it does
         // not mix person parameters from other contexts.
-        $abilityrecords = $DB->get_records('local_catquiz_personparams', [
-            'catscaleid' => $primarycatscale['id'],
-            'contextid' => $initialcontext['contextid'],
-        ]);
-        $abilityseries = [];
+        /* One row per person, not one per estimate: local_catquiz_personparams keeps the history,
+           so counting every row would count a person as often as they have been measured.
+           Issue #88: the same population as the percentile of the text above the chart (peer_population);
+           the histogram shows everybody, the person compared included. */
+        [$peersql, $peerparams] = \local_catquiz\local\statistics\peer_population::sql(
+            (int) $initialcontext['contextid'],
+            (int) $primarycatscale['id']
+        );
+        $abilityrecords = $DB->get_records_sql($peersql, $peerparams);
+        // Issue #150: the bars of the statistics, (step - 0.25, step + 0.25]. Rounding to a grid of 0.25 left
+        // out every value next to an integer.
+        $counts = chart_output::counts_per_step(
+            $abilitysteps,
+            array_map(fn($record) => (float) $record->ability, $abilityrecords),
+            $abilitystep
+        );
+        $colors = [];
         foreach ($abilitysteps as $as) {
-            $counter = 0;
-            foreach ($abilityrecords as $record) {
-                $a = floatval($record->ability);
-                $ability = $this->feedbackhelper->round_to_customsteps($a, $abilitystep, $interval);
-                if ($ability != $as) {
-                    continue;
-                } else {
-                    $counter++;
-                }
-            }
-            $colorvalue = $this->feedbackhelper->get_color_for_personability(
+            $colors[] = $this->feedbackhelper->get_color_for_personability(
                 (array) $this->get_progress()->get_quiz_settings(),
                 $as,
                 intval($primarycatscale['id'])
             );
-            $abilitystring = strval($as);
-            $abilityseries['counter'][$abilitystring] = $counter;
-            $abilityseries['colors'][$abilitystring] = $colorvalue;
         }
-        // Scale the values of $fisherinfos before creating chart series.
-        $scaledtiseries = $this->feedbackhelper->scalevalues(array_values($fisherinfos), array_values($abilityseries['counter']));
 
         $aserieslabel = "";
         if (isset($initialcontext['personabilities_abilities'][$primarycatscale['id']]['name'])) {
             $scalename = $initialcontext['personabilities_abilities'][$primarycatscale['id']]['name'];
             $aserieslabel = get_string('scalescorechartlabel', 'local_catquiz', $scalename);
         }
-        $aseries = new chart_series($aserieslabel, array_values($abilityseries['counter']));
-        $aseries->set_colors(array_values($abilityseries['colors']));
+        $aseries = new chart_series($aserieslabel, $counts);
+        $aseries->set_colors($colors);
         $chart = new chart_bar();
         $chart->add_series($aseries);
 
-        if ($this->has_extended_view_permissions()) {
+        $extended = $this->has_extended_view_permissions();
+        $notes = '';
+        if ($extended && $testinfo !== null) {
             $testinfolabel = get_string('testinfolabel', 'local_catquiz');
-            $tiseries = new chart_series($testinfolabel, $scaledtiseries);
+            $tiseries = new chart_series($testinfolabel, $this->feedbackhelper->scalevalues($testinfo, $counts));
             $tiseries->set_type(chart_series::TYPE_LINE);
             $tiseries->set_smooth(true);
             $chart->add_series($tiseries);
         }
+        if ($extended) {
+            $notename = $initialcontext['personabilities_abilities'][$primarycatscale['id']]['name']
+                ?? catscale::return_catscale_object((int) $primarycatscale['id'])->name;
+            $notes = feedback_helper::testinfo_note($testinfodata, (string) $notename);
+        }
 
-        $chart->set_labels(array_keys($fisherinfos));
+        // Issue #150: the bars are the ability steps - not the keys of the test information, which may be empty.
+        $chart->set_labels(chart_output::step_labels($abilitysteps));
+        // Re-audit 27.10.2026: the axes, as in the statistics.
+        $chart->get_xaxis(0, true)->set_label(get_string('personability', 'local_catquiz'));
+        $chart->get_yaxis(0, true)->set_label(get_string('abilityprofilepersons', 'local_catquiz'));
 
-        $out = $OUTPUT->render_chart($chart, $this->has_extended_view_permissions());
+        $nodata = get_string('abilityprofilenodata', 'local_catquiz');
+        // With the data table for everybody (issue #150): the bars without it are not readable for a screen reader,
+        // and the table shows nothing the bars do not.
+        $out = array_sum($counts) > 0 ? chart_output::render($chart, true, $nodata) . $notes : chart_output::notice($nodata);
         return [
             'chart' => $out,
             'charttitle' => get_string('abilityprofile_title', 'local_catquiz'),
         ];
+    }
+
+    /**
+     * Shows the result of the global scale: needs it valid, not a reported scale (2026-10-14).
+     *
+     * @return string
+     */
+    public function get_result_dependency(): string {
+        return self::DEPENDS_ON_GLOBAL;
     }
 }

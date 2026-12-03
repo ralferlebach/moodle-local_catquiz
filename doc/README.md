@@ -16,11 +16,62 @@ Zwei Arten von Dokumenten:
   Abschluss+Ergebnisspeicherung; Privacy/Datenschutz; Performance CAT-Manager &
   Statistik; Performance Testadministration; Migration zu Moodle 5.x; zukünftige
   IRT-Modelle) inkl. Zweck, Inhalt, Priorität und Abhängigkeiten.
+- **result-contract.md** – Wie CATquiz-Ergebnisse über den Adapter ins Gradebook der
+  Aktivität kommen (mod_adaptivequiz #14, Adapter #7).
+- **attempt-trace.md** – Versuchs-Trace (#136): einschalten, Spans, Datenschutz, Export,
+  Messvorgehen für LTI-Starts.
+- **strategy-semantics.md** – Wann endet ein Test? Ursachen von #134/#135, Fähigkeitsmatrix der
+  Strategien, Stopps je Strategie, Tests und Zahn-Tests.
+- **experiment-136-slo.md** – Anleitung zur Messung der Antwortzeiten im Betrieb (#136): Steckbrief,
+  Messläufe kalt/warm/parallel, Export, Auswertung.
+- **issue-136-instanzcache.md** – Konzept-Issue für 1.3: instanzweiter Cache des Item-Pools mit
+  inkrementell gepflegter Pilotzahl, Generationszählern und nächtlichem Heil-Task.
+- **id-namespaces.md** – Id-Namensräume: Benennung von Host- und CAT-Versuchs-Id, die
+  bewusste Ausnahme `local_catquiz_attempts.attemptid`, zentrale Übersetzung,
+  id-geschlüsselte Arrays, Kollisionstests (#107).
 - **environment-setup.md** – Reproduzierbarer Aufbau der Test-/Laufzeitumgebung
   (Moodle, PHP, PostgreSQL, PHPUnit, Behat, phpcs/moodle-cs, Gherkin/Mustache-Lint)
   inkl. verifizierter Fixpunkte und typischer Stolpersteine.
+- **release-1.2.0-changes.md** – Änderungsbericht vom Wunderbyte-v3-Stand zu
+  1.2.0: Testdurchführung, Ergebnispersistenz, Feedback, Performance, Sicherheit.
+  PR-tauglich und menschenlesbar; die Einzelheiten stehen in den Session-Doks.
+- **session-start-moodle5-migration.md** – Startpunkt für den Strang „Migration
+  zu Moodle 5.x": die offenen Issues aus allen drei Repositories in einer
+  Reihenfolge, was aus Sitzung 104 bereits einzahlt, und die Werkzeuge dafür.
 - **session-start-prompt.md** – Kopierfertiger Prompt für den Start neuer
   Sitzungen (Projekt, Pfade, Prüf-Ablauf, verbindliche Disziplinen, Auslieferung).
+- **re-audit-ab-147-nachweise.md** – Re-Audit „ab #147“ (19.11.2026), Antwort vom 20.11.2026: Funde F1 (#163
+  Kategorie politomer Antworten), F2 (#163 SE einer Teilskala), F3 (#175 README), Fisher-Referenz aller Modelle,
+  Ende/Resume/Stopp, lesende Prüfwerkzeuge, k6 Pool 2.500/5.000 mit Teilspannen, #168-Kurven, Browser #150/#159/
+  #160/#166. Im ZIP; `doc/` steht in der `.gitignore`.
+- **evidence/ci-playwright-2026-11-21/** – Playwright-CI vom 20.11.2026 (`chart-series`, Klick vor den Seitenskripten):
+  Strecke 5.1/4.5 je 37/37 und Zahntest von `scriptsReady()`; Beschreibung im CHANGELOG.
+- **critical-friend-re-audit-2026-11-23-nachweise.md** – Critical-Friend-Re-Audit vom 23.11.2026: #176 Fall B,
+  Ergebnisseite ohne N+1, Abschluss End-zu-Ende in Teilen (150/625/2.190), #168-Matrix alt/neu, Retention fail-closed,
+  Entscheidungen 12–14. Belege unter `evidence/critical-friend-re-audit-2026-11-23/`.
+- **performance-re-audit-2026-11-22-nachweise.md** – Performance-Re-Audit vom 22.11.2026, Antwort vom 23.11.2026:
+  #159 ohne N+1 (Abfragebudget), #161 A/B alt gegen neu bei 2.500/5.000 Kandidaten auf 5.1/PostgreSQL und in einer
+  produktionsnahen Zelle (4.5, Apache/PHP-FPM, MariaDB) mit SLO-Urteil je Antwortstufe, Abschluss bei 150/625,
+  #177-Schreiblast gemessen. Belege unter `evidence/performance-re-audit-2026-11-22/`.
+- **re-audit-2026-11-22-nacharbeit.md** – Re-Audit vom 22.11.2026, Antwort vom 22./23.11.2026: CI-Abgleich der sechs
+  Commits (Partnerstände, Zeilenfolge der Install-Matrix), #159 Altdaten des Verlaufs, #168 Messmatrix, #174 sechs
+  Strategien, Host #25 DoD5, #176-Randfälle. Belege unter `evidence/re-audit-2026-11-22/`.
+- **re-audit-2026-11-20-nachweise.md** – Re-Audit vom 20.11.2026, Antwort vom 21./22.11.2026: #168 Verlauf am Ende
+  (alt/neu gleich, Feedbackdaten 87 → 4,1 MB), #159 vor der Retention sichern, kein Hinweis bei abgeschalteter Ausgabe,
+  #161 SE-Filter, #174 Root-Schätzung je Antwort (Adapter-Test), #176 Behat-Ausführungsnachweis, Host #25 Matrix;
+  Rohdaten unter `evidence/re-audit-2026-11-20/`.
+- **entscheidungen-2026-11-21.md** – Entscheidungen vom 21./22.11.2026 (Re-Audit und Issue #177).
+- **re-audit-2026-11-19-nachweise.md** – Re-Audit 19.11.2026: CI-Nachweis je Zelle,
+  Playwright-Strecke, Longrun, k6-Last, #168-Messung, axe, Stand je Issue (#146–#175, Host
+  #17/#23/#25, Adapter #12). Im ZIP; `doc/` steht in der `.gitignore`.
+- **entscheidungen-2026-11-19.md** – Fachentscheidungen vom 19.11.2026 (#162, #164, #168 AK2,
+  Host #23). Im ZIP; `doc/` steht in der `.gitignore`.
+- **restarbeiten-2026-11-19.md** – Nachweise je AK/DoD der Runde vom 18./19.11.2026 (Benchmark
+  #161/#166/#168). Im ZIP; `doc/` steht in der `.gitignore`.
+- **ergebnisvertrag-164.md** – Referenzwerte, Carry-over und Peer-Population (#164), §3 bestätigt
+  am 19.11.2026. Im ZIP; `doc/` steht in der `.gitignore`.
+- **issue-161-27-162.md** – Laufzeit #161, Abgrenzung #27, Strategieformel #162 (freigegeben am
+  19.11.2026). Im ZIP; `doc/` steht in der `.gitignore`.
 
 ## Historisch (Änderungshistorie je Durchgang)
 
@@ -99,3 +150,33 @@ Der Strang begann als CI-Reparatur und förderte mehrere echte Defekte zutage:
 
 Übergeordnet: `../CHANGELOG.md` (Auslieferungsnotizen unter Release-Label 1.1.6),
 `../README.md` (Plugin-Beschreibung).
+- `issue-141-testlaenge.md` – Testlänge (Minimum/Maximum), Produktionsbefund 33 Slots, Export, Regrade (#141, mod_adaptivequiz #19).
+- `audit-2026-10-14.md` – Abnahmebericht der BUG-Audit-Restarbeiten: AK/DoD je Issue mit Nachweis, Testläufe, offene Punkte.
+- `re-audit-2026-10-15.md` – Abarbeitung des Re-Audits: Stand je AK/DoD für mod_adaptivequiz #14 und #136, #142–#145, was erledigt ist und was nur mit Staging-Messung oder 1.3 schließbar ist.
+- `statistik-119-132.md` – Lernverlauf als kumulative Reihe (#119), Grundgesamtheit „Ohne Versuch“ (#132), Nachweise.
+- `issue-139-frage-modal.md` – Frage-Modal: Zugriffsregeln, Fehlerpfad, STACK, doppelt ausgeführtes JS der lazy Tabs, Nachweise (#139).
+- `trusted-region-prior.md` – Streuung null/nahe null/keine Zahl im Trusted-Region-Prior: Regel, Audit, Tests (#116).
+- `speicher-und-rechenpfade.md` – Ableitungs-Cache, kompakter Fortschritt, CLASSIC ohne Pool-Fisher-Information: Messungen, Kompatibilität (#143–#145).
+- `feedback-limits.md` – Äußere Grenzen der Feedbackbereiche folgen der Globalskala (#86).
+- `settings-validation.md` – Settings-Validator: Codes, Budget der Abdeckung, Speicherwege (#60).
+- `progress-read-contract.md` – Lesevertrag des Fortschritts, Ergebnisseite ohne Fortschritt (#149).
+- `runtime-pool-cache.md` – Geteilter Laufzeit-Pool: Invalidierung (#146), Reihenfolge und Wirkungsanalyse (#147).
+- `p0-nachweise-2026-10-18.md` – Nachweise zum Nacharbeitsauftrag 18.10. und Kontroll-Re-Audit 19.10.: Zahn-Tests, volle Suiten (PG/MariaDB, 4.5/5.1), Behat, Langlauf, offene Punkte.
+- `issue-150-ability-histogram.md` – Fähigkeitsprofil ohne Testinformation: Ursache, Änderung, Stand je AK/DoD, Prüfhilfe für die Live-Instanz (#150).
+- `issue-150-chart-inventory.md` – Inventur aller Plugin-Diagramme auf leere oder ungleich lange Serien, Befunde und Issue-Vorschläge außerhalb #150.
+- `issue-150-nachweise.md` – Nachweise zum Re-Audit vom 23.10.2026: Prüfstand mit Commits und Versionen, PHPUnit 4.5/5.1/5.2/5.3 × PostgreSQL/MariaDB, Jest, AMD, Behat, Zahn-Tests, Livecheck-Snippet; Rohdaten in `evidence/issue-150/` (#150).
+- `folge-issues-150.md` – Folge-Issues zu #150: #151 Zeitbereiche über Zeitzonen und Sommerzeit, #152 Verlauf alter Feedbackdaten und Fehlerisolierung der Feedbackbereiche, #153 Items nicht installierter Modelle, #154 Jest Bootstrap 5, #155 CI-Skript entfernt; Abgleich mit AK/DoD, Rot vor dem Fix, Läufe; Rohdaten in `evidence/folge-issues-150/`.
+- `ci-2026-10-25.md` – CI-Läufe vom 25.10.2026: Ursache je rotem Job (phpdoc, Classic auf Moodle 5.3, Install-Matrix mit falscher Action, Pfaden und `-e`, Abhängigkeiten auf GitHub zu alt), Korrekturen, lokale Nachstellung der Install-Matrix.
+- `re-audit-2026-10-26.md` – Re-Audit 26.10.2026: GitHub-SHAs und Actions-Runs je Linie, tatsächlich abgedeckte Matrix, Adapter #9 (CI strikt, Zahn), #150 Browser-Exception und Payload vor/nach dem Fix, Behat-Matrix 4.5–5.3 × PG/MariaDB, Zuordnung #151–#155; Kommentarentwürfe in `re-audit-2026-10-26-kommentare.md`, Rohdaten in `evidence/re-audit-2026-10-26/`.
+- `re-audit-2026-10-27.md` – Nacharbeiten Re-Audit 27.10.2026 (local_catquiz P0/P1, Security, Host, Adapter): Stände, Code-Befunde (#106 kein Ergebnis bei Fraction 0/1, #149 Leser schreibt, #95 Einfüge-Wettlauf 1.3), Matrix, Stand je Issue, Grenzen; Kommentarentwürfe in `re-audit-2026-10-27-kommentare.md`, Belege je Issue in `evidence/re-audit-2026-10-27/issue-<nr>-evidence.md`.
+- `re-audit-2026-10-28.md` – Nacharbeiten #150 (Auftrag mit Patch vom 28.10.) und Re-Audit-Stand 28.10.: Prüfung des Patches, Herkunft eines Ergebnisses (`resultsstoredsince`), Ergebnisvertrag, Itempool je Kontext (Zeile mit aktivem Parametersatz), Stufenzähler der Testinformation, Lesepfad von `progress::load()`, #156, Matrix, #17 v3; Belege in `evidence/re-audit-2026-10-28/`.
+- `issue-157-context-item-pool.md` – #157: Itempool je CAT-Kontext (nur Items des Kontexts, aktiver Parameter des Items, defekte Verweise als Integritätsfehler), laufender Versuch bleibt in seinem Kontext, Aufrufstellen-Audit, Testmatrix T1–T12, Vorher/Nachher- und Audit-CLI, offene Entscheidungen.
+- **issue-177-feldinventur.md** – #177 Teil A: welche Felder des Progress gelesen werden und wohin sie im neuen Modell
+  gehen.
+- **issue-177-datenmodell.md** – #177: Kopf fester Größe und Ereignistabelle, ID-Domänen, Schreiben/Lesen, Texte, Abschluss und Retention, Upgrade/Konversion/Rückweg (CLI), Privacy/Backup, Grenzen (Sitzungs-Cache).
+- **issue-177-nachweise.md** – #177: AK/DoD-Stand, Engine-Läufe 625 Antworten (5.1/PG, 4.5/MariaDB), Persistenz-Simulation bis 10.000, Golden sechs Strategien, Tests und Zahntests, Befunde; Belege in `evidence/issue-177/` (nur 1.3-Paket).
+- **re-audit-2026-11-27-nachweise.md** – Nacharbeit zum Re-Audit vom 27.11.2026 (1.3.2/1.2.2): #177 P0 QUBA-Identität (rot/grün, Zahntests), Persistenz bis 10.000 mit Sitzungs-Cache und Kaltladen, MariaDB-Redo je Span, k6 A/B, #168-Reihe, #157- und #176-Zahntests, volle Suiten; Rohdaten im Nachweis-ZIP.
+- **issue-157-aufrufstellen.md** – #157: jede Stelle, die Itempool oder Itemparameter liest, mit Filter und Verbraucher; Zuordnung von `context_item_pool_test`; was nur der Betrieb belegen kann. Seit 02.12. mit statischem Vollaudit (Manifest, Test `call_site_audit_test`) und drei behobenen Befunden.
+- **issue-163-se-vergleich.md** – #163: Standardfehler vor/nach 2026102408 auf gleicher Fixture (CLARA-alt 2026102406, 2026102408, Fix, HEAD), Stop/Resume/History, Golden `se_trace_golden.json`.
+- **issue-174-wurzel-primaer.md** – #174: Quellpfad des Ergebnisses, Matrix Wurzel/Primärskala/LTI-Formen/`no_stored_result`, Golden `root_result_golden.json`, echte Kette, offene Betreiberpunkte.
+- **ci-evidenzkette.md** – #176 AK4: von Commit und Partnerständen zum Evidence-Artefakt je Nachweisart; was ein grüner Job nicht sagt; Abgleich mit einem Lauf.

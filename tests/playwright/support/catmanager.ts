@@ -1,29 +1,19 @@
 import {Page, expect} from '@playwright/test';
 import {adminPass, adminUser, contextId, scaleId} from './env';
+import {loginOverHttp} from './catpath';
 
 /**
- * Logs in through the normal login form.
+ * Logs in as the administrator over HTTP (support/catpath.ts), not through the form.
+ *
+ * The form flaked: the login page re-renders between filling and submitting often enough that Moodle receives an
+ * empty password or a stale login token ("Your session has timed out") - on Moodle 4.5 in the re-audit run of
+ * 20.11.2026 in two of the CAT manager and statistics stories, as before in local_adele. The request API shares its
+ * cookies with the page, so the page is logged in afterwards; the generous timeout covers the cold caches of the
+ * first request against a fresh site.
  *
  * @param page The Playwright page.
  */
-export const login = async(page: Page): Promise<void> => {
-    await page.goto('/login/index.php', {waitUntil: 'domcontentloaded'});
-    // Wait for the form explicitly instead of relying on the default action
-    // timeout: on a cold Moodle the login page can take considerably longer than a
-    // single action is normally allowed.
-    await page.waitForSelector('#username', {timeout: 60_000});
-    await page.fill('#username', adminUser());
-    await page.fill('#password', adminPass());
-    await page.click('#loginbtn');
-    // The login form re-renders itself on failure, so waiting for it to disappear
-    // is what actually proves the login worked.
-    //
-    // The generous timeout is for the very first request against a freshly started
-    // site: Moodle builds its caches on demand, and that first login POST can take
-    // far longer than a warm one. Without it the first test of a run failed while
-    // every later one passed - which looks like flakiness but is a cold cache.
-    await expect(page.locator('#loginbtn')).toHaveCount(0, {timeout: 60_000});
-};
+export const login = async(page: Page): Promise<void> => loginOverHttp(page, adminUser(), adminPass());
 
 /**
  * Opens the CAT manager on the seeded scale and switches to the questions tab.
@@ -46,12 +36,12 @@ export const openQuestionsTab = async(
     // The questions table lives in a Bootstrap tab pane that starts hidden. Clicking
     // the tab is what makes it visible; asserting on the pane before that would pass
     // against markup nobody can see.
-    await page.click('#questions-tab');
-    await expect(page.locator('#lcq_questions')).toBeVisible();
+    await page.click('#local-catquiz-manager-questions-tab');
+    await expect(page.locator('#local-catquiz-manager-questions')).toBeVisible();
 
     // The table renders its rows through an AJAX reload, so waiting for the table
     // element alone is not enough.
-    await expect(page.locator('#lcq_questions table')).toBeVisible();
+    await expect(page.locator('#local-catquiz-manager-questions table')).toBeVisible();
     await waitForTableSettled(page);
 };
 
@@ -66,14 +56,14 @@ export const openQuestionsTab = async(
  * @param page The Playwright page.
  */
 export const waitForTableSettled = async(page: Page): Promise<void> => {
-    const spinner = page.locator('#lcq_questions .wb-table-call-spinner');
+    const spinner = page.locator('#local-catquiz-manager-questions .wb-table-call-spinner');
     if (await spinner.count() > 0) {
         await expect(spinner.first()).toBeHidden();
     }
     // Either rows or the explicit "no records" message must be present. Waiting for
     // one of the two is what distinguishes "finished and empty" from "still loading".
     await expect(
-        page.locator('#lcq_questions table tbody tr, #lcq_questions .norecordsfound').first()
+        page.locator('#local-catquiz-manager-questions table tbody tr, #local-catquiz-manager-questions .norecordsfound').first()
     ).toBeVisible();
 };
 
@@ -82,14 +72,14 @@ export const waitForTableSettled = async(page: Page): Promise<void> => {
  *
  * @param page The Playwright page.
  */
-export const questionRows = (page: Page) => page.locator('#lcq_questions table tbody tr');
+export const questionRows = (page: Page) => page.locator('#local-catquiz-manager-questions table tbody tr');
 
 /**
  * Returns the locator for the "no records found" message.
  *
  * @param page The Playwright page.
  */
-export const noRecordsMessage = (page: Page) => page.locator('#lcq_questions .norecordsfound');
+export const noRecordsMessage = (page: Page) => page.locator('#local-catquiz-manager-questions .norecordsfound');
 
 /**
  * Submits the question text search and waits for the list to settle.
@@ -98,8 +88,8 @@ export const noRecordsMessage = (page: Page) => page.locator('#lcq_questions .no
  * @param term The search term.
  */
 export const searchQuestionText = async(page: Page, term: string): Promise<void> => {
-    await page.fill('#catquiz-qtsearch', term);
-    await page.click('#catquiz-questiontext-search button[type="submit"]');
-    await expect(page.locator('#lcq_questions')).toBeVisible();
+    await page.fill('#local-catquiz-qtsearch', term);
+    await page.click('#local-catquiz-questiontext-search button[type="submit"]');
+    await expect(page.locator('#local-catquiz-manager-questions')).toBeVisible();
     await waitForTableSettled(page);
 };

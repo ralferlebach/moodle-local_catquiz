@@ -63,7 +63,9 @@ class local_catquiz_observer {
         $catscale = catscale::return_catscale_object($catscaleid);
 
         messages::catscale_updated($catscale, $userid);
-        cache_helper::purge_by_event('changesincatscales');
+        // Issue #146: the scales for everybody, the pools of this scale's root only.
+        \local_catquiz\local\pool_revision::purge_others('changesincatscales');
+        \local_catquiz\local\pool_revision::scale_changed((int) $catscaleid);
     }
 
     /**
@@ -80,9 +82,46 @@ class local_catquiz_observer {
         $data = [
             'componentid' => $questionid,
         ];
+        // Issue #146: the pools of the scales the question was an item of - found before the items go.
+        \local_catquiz\local\pool_revision::questions_changed([(int) $questionid]);
         $DB->delete_records('local_catquiz_items', $data);
 
-        cache_helper::purge_by_event('changesintestitems');
+        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+    }
+
+    /**
+     * A change in the question bank that the runtime pool reads (issue #146).
+     *
+     * The pool takes a question whose newest version is ready (issue #82: the status of the newest version
+     * of the bank entry decides; the item plays the version it refers to). A question hidden or set to draft,
+     * a new version saved or a question moved changes it, without any CATquiz event - so far the pool took that in
+     * only after its lifetime of ten minutes. When the question - in any of its versions - is a CAT item,
+     * the pool is invalidated now; any other question of the site leaves it alone.
+     *
+     * @param base $event question_updated, question_created or question_moved.
+     */
+    public static function question_bank_changed(base $event) {
+        global $DB;
+        $questionid = (int) $event->objectid;
+        if ($questionid <= 0) {
+            return;
+        }
+        // Issue #146: the items among the versions of the question - the pools of their scales, no others.
+        $itemquestions = array_map('intval', $DB->get_fieldset_sql(
+            "SELECT DISTINCT i.componentid
+               FROM {question_versions} qv
+               JOIN {question_versions} qvall ON qvall.questionbankentryid = qv.questionbankentryid
+               JOIN {local_catquiz_items} i ON i.componentid = qvall.questionid AND i.componentname = 'question'
+              WHERE qv.questionid = :questionid",
+            ['questionid' => $questionid]
+        ));
+        if ($DB->record_exists('local_catquiz_items', ['componentid' => $questionid, 'componentname' => 'question'])) {
+            $itemquestions[] = $questionid;
+        }
+        if ($itemquestions) {
+            \local_catquiz\local\pool_revision::questions_changed($itemquestions);
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+        }
     }
 
     /**

@@ -1,0 +1,227 @@
+# #179 – Cache-Einträge und gleichzeitige Leser (Stand 02.12.2026)
+
+Gilt für beide Linien.
+
+## 1. Die Klasse des Fehlers
+
+Der Datei-Cache von Moodle (`cachestore_file::get()`) prüft erst, ob die Datei eines Schlüssels existiert, und öffnet
+sie dann. Löscht ein anderer Request den Schlüssel dazwischen:
+- **Moodle 4.5 (Linie 1.2):** `fopen()` ohne `@` – eine PHP-Warnung. In der CI wurde sie zur Ausnahme, Lauf
+  46070366143 (Job 140746035211, `runtime_pool_test` 9/10). Die Wiederholung auf demselben Stand war grün.
+- **Moodle 5.x (Linie 1.3):** `@fopen()` – ein Fehltreffer; der Request baut den Eintrag neu.
+
+Betroffen sind nur Anwendungs-Caches (`MODE_APPLICATION`) mit gleichzeitigen Lesern. Sitzungs- und Request-Caches
+(`adaptivequizattempt`, `progresscurrent`) liest nur der eigene Request; Moodle sperrt die Sitzung.
+
+## 2. Stellen und Stand
+
+| Stelle | Cache | Stand |
+|---|---|---|
+| `dataapi::get_all_catscales()`: Index der Hierarchie | `catscales` | behoben am 28.11. (2026112801/2026112800): keine Löschung mehr; der Index trägt den Fingerabdruck seiner Liste (`catscale::hierarchy()`) |
+| `catscale::get_testitems()`: Pools ersetzter Revisionen (#146) | `runtimepool` | Seit 30.11. abends (2026120101/2026120100) ein Lebensdauer-Vertrag statt „zwei Revisionen“ (`catscale::keep_revisions()`, unter der Sperre des Pool-Scopes): Ein ersetzter Pool bleibt `$revisiongrace` = 60 s nach seiner Ersetzung, egal wie viele Änderungen folgen. Ein Leser, der seinen Schlüssel vor einer Änderung bestimmt hat, findet ihn in dieser Zeit, auch zwischen `file_exists()` und `fopen()`. Speicherbudget: höchstens `$maxoldrevisions` = 8 ersetzte Pools je Pool (darüber die ältesten zuerst), dazu die TTL von 600 s. Leser nehmen keine Sperre, es gibt keine globale Sperre und keine verlängerte fachliche Veraltung: Gelesen wird immer der Pool der aktuellen Revision, der alte nur von dem, der seinen Schlüssel schon hatte. Ein Leser, der länger als 60 s oder als 8 Änderungen zwischen Schlüssel und Lesen braucht, verfehlt ihn und liest unter der Sperre den Pool von jetzt; auf 4.5 kann es dann noch die Warnung des Kerns geben. |
+| `pool_revision::of()`: fehlende Token | `runtimepoolrevision` | behoben am 30.11.: einmal für alle unter der Sperre `runtimepoolrevision`; vorher schrieb jeder Request eigene Token, und gleichzeitige Requests bauten je einen Pool unter verschiedenen Schlüsseln. Keine Static-Acceleration mehr (sie verdeckte Änderungen anderer Prozesse innerhalb eines Requests). |
+| `catscale::renew_user_question_stats()` | `adaptivequizattempt` (Sitzung) | kein Fall von §1 |
+| `attemptfeedback::save_to_cache()` | `adaptivequizattempt` (Sitzung) | kein Fall von §1 |
+| `progress`: Schlüssel eines Versuchs | `adaptivequizattempt`, `progresscurrent` | kein Fall von §1 |
+| `cache_helper::purge_by_event()` (Ereignisse des Plugins) | alle Anwendungs-Caches des Ereignisses | **offen, Kern von Moodle:** das Leeren eines Datei-Caches während eines Lesers ist auf 4.5 dieselbe Warnung. Moodle hat sie in 5.x mit `@fopen()` entschärft. Nicht im Plugin lösbar, ohne die Invalidierung aufzugeben. |
+
+## 3. Tests (Pflichtliste der CI)
+
+| Test | prüft |
+|---|---|
+| `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it` | das Verschränken von Leser und Schreiber, Schritt für Schritt auf dem Datei-Cache: Der Leser findet die Datei seines Pools, der Schreiber baut den Pool der neuen Revision, der Leser öffnet die Datei. Rot gegen den alten Stand: Die Datei war gelöscht. Nach einer weiteren Änderung ist der Pool zwei Revisionen zurück weg. |
+| `pool_revision_test::test_the_store_keeps_the_current_pool_only` | Schranke: nach zehn Revisionen nur der aktuelle Pool und der davor |
+| `catscale_hierarchy_index_test` | Index der Hierarchie ohne Löschung |
+| `pool_single_flight_test::test_a_reader_of_an_old_revision_while_a_writer_changes_the_pool` (30.11. abends) | Zwei echte Prozesse, Reihenfolge durch Barrieren: Der Leser bestimmt den Schlüssel, der Schreiber ändert ein- bzw. dreimal und baut, der Leser liest seinen Pool ohne Fehltreffer. |
+| `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it` (30.11. abends) | **Modelltest des Moments** in `cachestore_file::get()`: Datei gefunden, drei Änderungen mit Neubau, dann `fopen()` – die Datei ist da. Nach der Schonfrist ist sie bei der nächsten Änderung weg. Ein Modell, kein reproduzierter Fehler des Kerns. |
+| `pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget` (30.11. abends) | Budget (9 ersetzte in der Schonfrist → der älteste geht) und Ablauf der Schonfrist (Uhr als Test-Haken `catscale::$now`) |
+| `pool_single_flight_test::test_the_shared_pool_holds_nothing_of_a_person` und `runtime_pool_test::test_concurrent_attempts_of_several_persons` (30.11.) | Isolation des geteilten Pools, jetzt immer geprüft statt nur bei einem Treffer (vorher 81 oder 87 Assertions) |
+
+Zahntests: je Linie 2 (alte Löschung zurück; Schranke entfernt), alle rot.
+
+**Was die Tests nicht zeigen:**
+- Den Wettlauf innerhalb von `cachestore_file::get()` selbst – zwischen `file_exists()` und `fopen()` – in zwei
+  Prozessen. Den Zeitpunkt zwischen zwei Systemaufrufen des Kerns kann kein Test setzen. Er wird als Modell nachgespielt
+  (Test oben). Seit 30.11. abends gilt die Schonfrist: Wer seinen Schlüssel höchstens 60 s und höchstens 8 Änderungen
+  vor dem Lesen hatte, findet die Datei.
+- Der Purge durch Ereignisse im Kern (§2) bleibt offen.
+- Andere geteilte Stores als den Datei-Cache (Redis, Memcached) gibt es in dieser Umgebung nicht.
+- DoD3: Budget für Abfragen, Cache und Speicher unter Last; braucht den A/B-Lauf von #180.
+
+## 4. Nachtrag 02.12.2026 (Re-Audit 01.12. abends)
+
+### 4.1 Unterstützte Stores und ihr Verhalten
+
+Statisch gelesen im Kern von 4.5.16 und 5.1. Gilt für die Anwendungs-Caches `runtimepool` und `runtimepoolrevision`.
+
+| Store | get() bei gleichzeitigem Löschen | purge() | Bewertung |
+|---|---|---|---|
+| Datei (`cachestore_file`), Standard | 4.5: `file_exists()` → `fopen()` ohne `@` → mögliche Warnung; 5.x: `@fopen()` → Fehltreffer | löscht die Dateien der Definition; mit `asyncpurge` legt er ein neues Verzeichnis an, die alten Dateien entfernt später ein Adhoc-Task | einziger Store mit Restrisiko; Mitigation unten |
+| Redis (`cachestore_redis`) | atomar: Treffer oder Fehltreffer | löscht den Hash der Definition | kein Fall von §1 |
+| APCu (`cachestore_apcu`) | atomar; aber nur je Server | je Server | Mehrere Webserver sehen getrennte Pools; die Sperren laufen über den Lock-Factory der Site. Für geteilte Pools nicht empfohlen. |
+| Static (`cachestore_static`) | nur der eigene Request | – | kein geteilter Store |
+| Memcached | in 4.5/5.x nicht mehr im Kern | – | nicht unterstützt |
+
+**Betreiber-Mitigation für 4.5 mit Datei-Store:** die Store-Instanz mit `asyncpurge` betreiben. Ein Purge löscht dann
+keine Datei unter einem laufenden Leser. Das ist Konfiguration, kein Eingriff in den Kern.
+
+### 4.2 Vertrag des Lesers und der Aufbewahrung
+
+- Ein Leser nimmt keine Sperre. Er liest den Pool der Revision, deren Schlüssel er bestimmt hat. Fehlt dieser, baut er
+  unter der Sperre des Scopes den Pool von jetzt; höchstens 3 Ladungen, dann ein technischer Fehler (#180).
+- Ein ersetzter Pool bleibt 60 s (`$revisiongrace`).
+- Je Scope bleiben höchstens `$maxoldrevisions` = 8 ersetzte Pools, die ältesten gehen zuerst.
+- Jeder Pool geht spätestens mit der TTL von 600 s.
+- **Budget je Scope in Bytes:** (1 + `$maxoldrevisions`) × größter Pool des Scopes + Datensatz der Revisionen.
+  - Gemessen am 02.12. auf der 5.1-Site: Pool mit 420 Items = 368.045 Bytes serialisiert. Das Budget je Scope liegt
+    damit bei rund 3,3 MB.
+  - Linear hochgerechnet, nicht gemessen: 2.500 Items ≈ 2,2 MB je Pool, ≈ 20 MB je Scope.
+- **Test:** `pool_revision_test::test_a_scope_keeps_its_budget_in_bytes`. 20 Änderungen im Abstand von 5 s,
+  Budget erreicht und gehalten (9 Pools), Bytes je Schritt in `issue179-budget.json`.
+
+### 4.3 Fehler der Metadaten
+
+Der Datensatz der Revisionen (`last_<scope>`) ist Datenbestand des Stores. Ihm wird nicht vertraut. Seit 02.12.:
+- Es zählen nur Schlüssel von Pools dieses Scopes. Ein Schlüssel eines anderen Scopes wird von hier nie gelöscht.
+- Zeiten müssen Zahlen sein.
+- Was verworfen wird, wird nicht gelöscht; es geht mit seiner TTL.
+
+**Befund (behoben):** Eine Zeit, die keine Zahl war, beendete die Aufbewahrung mit einem `TypeError`. Damit scheiterte
+das Laden des Pools. Ein fremder Schlüssel mit alter Zeit hätte den Pool eines anderen Scopes gelöscht.
+
+Test: `pool_revision_test::test_a_faulty_record_of_the_revisions_breaks_nothing`, sechs Formen:
+- Zeit ohne Zahl;
+- Schlüssel eines anderen Scopes;
+- Zahl statt Datensatz;
+- Liste;
+- `current` ohne Schlüssel;
+- Paar mit fremdem Scope.
+
+Ein Fehlschlag von `set()` oder `delete()` des Stores wird nicht gemeldet. Folge: Der alte Pool bleibt bis zu seiner TTL
+liegen, das Budget gilt dann bis zu 600 s lang nicht. Fachlich ist das harmlos, weil nur der Schlüssel der aktuellen
+Revision gelesen wird.
+
+### 4.4 Realer Pfad: Leser gegen Purge des Kerns und gegen Änderungen
+
+`cli/measure_cache_purge_race.php`, je Zelle drei Leser und ein Purger bzw. Changer als eigene Prozesse mit
+gemeinsamem Start:
+- Purger: `cache_helper::purge_by_event('changesinitemparams')`, der Pfad des Kerns;
+- Changer: `pool_revision::params_changed()`, der Pfad des Plugins.
+
+Gemessen am 01./02.12. auf den Entwicklungssites 4.5.16 und 5.1 (PostgreSQL, Datei-Store, Pool 420 Items), je 30 s:
+
+| Zelle | Leser-Lesungen | falsche / leere Pools | sichtbare Warnungen | vom Kern stumm geschaltet | technischer Fehler „pool changed several times“ |
+|---|---|---|---|---|---|
+| 4.5, Purge ohne Pause (≈ 2.000/s) | 25–32 je Leser | 0 / 0 | 0 | 0–10 | 0–160 |
+| 4.5, Change ohne Pause | 4–6 | 0 / 0 | 0 | 0 | 17–100 |
+| 4.5, Purge 10/s | 4.318–6.000 | 0 / 0 | 0 | 1–2 | 0 |
+| 4.5, Change 10/s | 4.760–5.783 | 0 / 0 | 0 | 0 | 0 |
+| 5.1, Purge ohne Pause | 23–25 | 0 / 0 | 0 | 1–9 | 14–104 |
+| 5.1, Change ohne Pause | 4–7 | 0 / 0 | 0 | 0 | 0–175 |
+| 5.1, Purge 10/s | 4.267–6.047 | 0 / 0 | 0 | 1–4 | 0–1 |
+| 5.1, Change 10/s | 3.717–6.555 | 0 / 0 | 0 | 0 | 0 |
+
+**Lesart:**
+- In keiner Zelle gab es einen falschen oder leeren Pool.
+- Unter Dauerfeuer (eine Änderung je halbe Millisekunde) wird kaum noch ein Pool fertig. Die Leser bekommen den
+  technischen Fehler von #180, wie entworfen, statt veralteter Daten.
+- Bei 10 Änderungen je Sekunde, immer noch weit über dem Betrieb, lesen alle Leser fast immer.
+- Die vom Kern mit `@` stumm geschalteten Meldungen (`fopen`, `chmod` beim Schreiben) sieht niemand. Gezählt wurden sie
+  über `error_reporting()`.
+- Die Warnung aus `get()` auf 4.5 trat in diesen Läufen nicht auf. Ausgeschlossen ist sie damit nicht; sie liegt im
+  Kern, Mitigation §4.1.
+
+**Messfehler, verworfen:** Der erste Lauf auf 4.5 lief auf einer nicht aktualisierten Site (DB 2026112700). Die
+gespeicherte Definition hielt dort noch die Static-Acceleration der Revisionen. Die Leser sahen deshalb keine Änderung.
+Nach `admin/cli/upgrade.php` wurde neu gemessen.
+
+**Für den Betrieb heißt das:** Nach dem Einspielen von #180 muss das Upgrade laufen. Erst dann gilt die Definition ohne
+Static-Acceleration. Ein reiner Code-Austausch reicht nicht.
+
+
+## 5. Nachtrag 02.12.2026 abends: Markieren statt Löschen (Re-Audit 02.12.)
+
+### 5.1 Vertrag
+
+Das Plugin löscht keinen Schlüssel eines Pools mehr, den ein Leser halten könnte:
+- `catscale::keep_revisions()` schreibt einen ersetzten Pool, der aus Schonfrist oder Budget fällt, mit der Marke
+  `catscale::REPLACED` über. Es löscht ihn nicht.
+- Der Datei-Store schreibt dabei wie immer: temporäre Datei, dann `rename()` über die alte. Die Datei verschwindet nie.
+- Ein Leser, der die Datei gefunden hat (`file_exists()`), öffnet eine Datei. Das gilt auch, wenn er seinen Schlüssel
+  länger als 60 s oder mehr als 8 Änderungen vorher bestimmt hat. Er liest die Marke; das ist ein Fehltreffer, kein
+  Pool einer anderen Revision. Dann baut er unter der Sperre den Pool von jetzt (#180).
+- Das Byte-Budget bleibt: Eine Marke hat wenige Bytes. Sie geht mit der TTL von 600 s.
+
+### 5.2 Fehler des Stores sind explizit
+
+- Nimmt der Store die Marke nicht (`set()` false oder Ausnahme), bleibt der Schlüssel im Datensatz. Beim nächsten
+  Wechsel wird er erneut versucht.
+  - Meldung über `debugging()`, Zähler `catscale::$revisionstats['markfailed']`.
+  - Bis dahin bleibt der Pool liegen, längstens bis zur TTL.
+- Nimmt der Store den Datensatz der Revisionen nicht, gibt es eine Meldung und den Zähler `recordfailed`. Die mit
+  diesem Schritt ersetzten Pools bleiben dann bis zu ihrer TTL.
+- Fachlich ist beides ohne Folge: Gelesen wird nur der Schlüssel der aktuellen Revision.
+
+### 5.3 Purge des Kerns
+
+`runtimepool` hat keine Invalidierungsereignisse. Kein `purge_by_event()` leert ihn, und das Plugin leert ihn nie
+(`pool_revision::purge_others()` lässt ihn aus).
+
+Ganz geleert wird er nur durch:
+- „Alle Caches leeren“ einer Administratorin;
+- das Upgrade (`db/upgrade.php`).
+
+`runtimepoolrevision` wird von den Ereignissen geleert. Seine Einträge sind wenige Byte groß. Bleibt nur der Purge des
+Kerns unter einem Leser auf 4.5 (`fopen()` ohne `@`).
+
+Unterstützte Konfiguration für 4.5 mit Datei-Store: eine Instanz mit `asyncpurge` für `runtimepool` und
+`runtimepoolrevision`. Der Purge legt dann ein neues Verzeichnis an, die alten Dateien entfernt später ein Adhoc-Task.
+Auf 5.x ist der Fall durch `@fopen()` ein Fehltreffer.
+
+### 5.4 Tests
+
+- `runtime_pool_test::test_a_reader_after_the_grace_and_the_budget_gets_the_pool_of_now`:
+  - Ein Leser bestimmt seinen Schlüssel; danach kommen 10 Änderungen mit Neubau und das Ende der Schonfrist.
+  - Die Datei ist noch da und enthält die Marke.
+  - Der Leser bekommt den Pool von jetzt, es gibt keine Meldung.
+  - Gegenprobe mit `delete()` statt Marke: rot, die Datei fehlt.
+- `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it`: Auch nach der Schonfrist bleibt die
+  Datei (mit Marke). Mit Löschen: rot.
+- `pool_revision_test::test_a_store_that_does_not_take_a_mark_says_so_and_tries_again`:
+  - Der Store nimmt die Marke nicht: Meldung, der Schlüssel bleibt im Datensatz, beim nächsten Wechsel wird markiert.
+  - Überschrieben wird nur der fallende Pool.
+  - Der Store nimmt den Datensatz nicht: Meldung.
+- `pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget`: prüft jetzt die Marke statt
+  „nicht vorhanden“.
+
+### 5.5 Messung auf der isolierten 4.5-Site
+
+Site `pw45`: Moodle 4.5.16, PHP 8.3, PostgreSQL 16, Datei-Store, Pool mit 420 Items. Drei Leser und ein Störer laufen je
+30 s, mit `cli/measure_cache_purge_race.php`. Neu sind die Rolle `definitionpurger` und die Optionen
+`--grace`/`--budget`.
+
+| Code | Store | Störer | Leser-Lesungen | falsch / leer | sichtbare Warnungen | Marken geschrieben / gescheitert |
+|---|---|---|---|---|---|---|
+| neu | Standard | Änderung 10/s, Schonfrist 0, Budget 0 | 4.234–4.488 | 0 / 0 | 0 | 292 / 0 |
+| alt (löscht) | Standard | Änderung 10/s, Schonfrist 0, Budget 0 | 2.562–5.676 | 0 / 0 | 0 | – |
+| neu | Standard | Änderung 10/s | 4.193–4.850 | 0 / 0 | 0 | 268 / 0 |
+| neu | asyncpurge | Änderung 10/s | 3.282–4.476 | 0 / 0 | 0 | 266 / 0 |
+| neu | Standard | Definitions-Purge 10/s | 4.085–4.704 | 0 / 0 | 0 | 142 / 0 |
+| neu | asyncpurge | Definitions-Purge 10/s | 21.484–22.206 | 0 / 0 | 0 | 0 / 0 |
+| alt | Standard | Definitions-Purge 10/s | 3.343–4.633 | 0 / 0 | 0 | – |
+
+Rohdaten: `race45`, `race45-drop`, `race45-10s`.
+
+**Lesart:**
+- Die Warnung des Kerns trat in echten Prozessen auch mit dem alten Code nicht auf. Das Fenster zwischen zwei
+  Systemaufrufen ist zu schmal, um es so zu treffen. Der Nachweis des Vertrags sind deshalb die deterministischen
+  Modelltests oben. Die Messung zeigt das Verhalten unter Last:
+  - keine falschen und keine leeren Pools;
+  - die Marken werden geschrieben, keine scheitert.
+- Mit `asyncpurge` sind Purges innerhalb derselben Sekunde ohne Wirkung. In 4.5 ist der Name des neuen Verzeichnisses
+  die Sekunde. Die Leser werden davon kaum berührt.
+- Unter Dauerfeuer (Änderung bzw. Purge alle 2 ms, Lauf `race45`) wird kaum noch ein Pool fertig. Die Leser bekommen
+  den technischen Fehler von #180, wie entworfen: alter wie neuer Code, ohne falsche Daten.
+
+**Nicht geprüft:** Redis und APCu stehen in dieser Umgebung nicht zur Verfügung. §4.1 ist für sie eine statische
+Bewertung, keine geprüfte Kompatibilität.

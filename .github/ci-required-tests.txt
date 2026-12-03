@@ -1,0 +1,72 @@
+# Tests the issues of local_catquiz name (re-audit 19.11.2026, CI matrix P0). Each must run, pass and not be skipped
+# in every PHPUnit cell; .github/scripts/ci_evidence.py checks it against the JUnit log.
+global_scale_invariant_test          # #174
+shortcode_id_lists_test              # #175
+pool_revision_test                   # #146
+runtime_pool_test                    # #146
+parallel_attempts_test               # #146, #168
+peer_comparison_lifecycle_test       # #166
+feedbackgenerator_progress_test      # #168
+feedback_scope_test                  # #168 AK2 (decision 19.11.2026)
+historical_feedback_cleanup_test     # #159, #168
+progress_compact_json_test           # #143, #168
+cold_warm_selection_test             # #169, #170, #162, #172 golden sequences
+catscale_hierarchy_index_test        # #169; CI 27.11.: the index is kept on a rebuild and follows the list (#179)
+filter_for_responses_test            # #170
+updatepersonability_population_test  # #167
+personparam_latest_batch_test        # #165
+reference_value_contract_test        # #164, #165, #166
+personparam_readers_test             # #164
+strategy_itemterm_test               # #162
+strategy_semantics_test              # #172
+end_without_question_test            # #172
+addscalestandarderror_test           # #163 (closed form of all seven models)
+standard_error_contract_test         # #163 end, resume and stop; the read-only audit of stored results
+polytomous_category_test             # #163 the category of a response (GRM, GGRM, PCM, GPCM)
+category_fraction_check_test         # #163 read-only check of the items the old mapping touched
+attempt_debug_export_test            # #173
+context_item_pool_test               # #157
+usage_chart_semantics_test           # #160
+chart_input_test                     # #150
+ability_histogram_test               # #150
+learning_progress_chart_test         # #160
+finalisation_enrolment_test          # host #23 AK4 (a technical end with a valid result enrols)
+progress_events_test                 # #177 head and events, identities of the usage, later answers
+progress_integrity_test              # #96, #177 a foreign row is not written over
+cancel_expired_attempts_policy_test  # #178 policy of the lab, default of the site, lock of a request, an end kept
+cancel_expired_attempts_test         # #178 effective expiry policy (0/empty/none/seconds/units/24 h/pause)
+runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it  # #179 reader and writer of the pool, step by step
+cancel_expired_attempts_policy_test::test_a_policy_changed_after_the_read_of_the_task_is_read_again  # #178 AK03
+cancel_expired_attempts_policy_test::test_a_failure_in_the_closure_leaves_the_attempt_for_the_next_run  # #178 AK04
+context_item_pool_test::test_the_count_of_unusable_items_reads_the_reference_of_the_pool  # #157 count of unusable items
+pool_single_flight_test              # #180, #179 one loader per pool, real processes on the shared store (audit 30.11.2026)
+pool_single_flight_test::test_a_cold_miss_of_many_processes_loads_once  # #180 AK1, 2 and 30 processes
+pool_single_flight_test::test_two_expiry_waves_load_once_each  # #180 DoD1 two expiry waves
+pool_single_flight_test::test_a_reader_of_an_old_revision_while_a_writer_changes_the_pool  # #179 DoD1
+pool_single_flight_test::test_the_shared_pool_holds_nothing_of_a_person  # #179 DoD1, #180 AK3 isolation, always checked
+cancel_expired_attempts_policy_test::test_a_writer_cannot_change_the_policy_between_the_read_and_the_commit  # #178 AK04
+cancel_expired_attempts_policy_test::test_the_task_leaves_an_attempt_whose_policy_is_being_written  # #178 AK04
+cancel_expired_attempts_policy_test::test_the_lines_of_the_kept_attempts_name_them_and_the_policy_that_decided  # #178 AK05
+history_completion_test::test_the_parameters_of_an_answer_follow_the_reference_of_the_pool  # #157 history_completion::items()
+population_policy_test               # #181 minimum population; finite rule, real selector, limits (re-audit 01.12.2026)
+time_penalty_policy_test             # #182 time penalty 0 = off; formula, limits, applied once (re-audit 01.12.2026)
+strategyscore_scale_state_test       # #182 the four weighted strategies apply the factor once (re-audit 01.12.2026)
+pool_single_flight_test::test_a_change_of_the_items_during_the_load_is_loaded_again  # #180 AK1/2 real change during the load
+pool_single_flight_test::test_a_pool_whose_revision_keeps_changing_fails_after_bounded_loads  # #180 AK2
+pool_single_flight_test::test_a_store_that_fails_to_take_the_pool_publishes_nothing  # #180 AK2/3 store fault
+pool_single_flight_test::test_after_a_lock_timeout_the_pool_of_now_is_read  # #180 AK2/3
+pool_single_flight_test::test_missing_tokens_are_not_written_without_their_lock  # #180 AK1/2
+pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget  # #179 lifetime contract
+context_pool_attempt_test::test_the_attempt_keeps_the_policies_it_ran_with  # #181/#182 AK04 provenance, real path
+attempt_policies_test                # #181/#182 AK04 durable provenance, budget, unknown
+catscale_stats_generation_test       # adapter #13 start compensation
+pool_revision_test::test_a_change_is_never_lost_to_a_creation_holding_the_lock  # #180 bump after a lock timeout
+cold_warm_selection_test::test_policy_goldens  # #181 DoD01, #182 DoD02 goldens of seven strategies x seven variants
+cancel_expired_attempts_race_test    # #178 AK04/DoD02 task vs last POST/resume/reset, real chain
+call_site_audit_test                 # #157 static audit: every call site classified (re-audit 01.12.2026)
+testenvironment_num_items_test       # #157 items of the context of the test
+resultset_keying_test::test_new_responses_count_each_step_once  # #157 each answer step once
+pool_revision_test::test_a_faulty_record_of_the_revisions_breaks_nothing  # #179 faults of the metadata
+pool_revision_test::test_a_scope_keeps_its_budget_in_bytes  # #179 budget of a scope in bytes
+standard_error_trace_test            # #163 DoD3 golden of the standard error per step, history path
+global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON

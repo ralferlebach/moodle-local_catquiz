@@ -27,6 +27,8 @@ namespace local_catquiz\teststrategy\preselect_task;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\local\model\model_item_param_list;
+use local_catquiz\local\monitoring\timeline;
+use local_catquiz\local\population_policy;
 use local_catquiz\local\result;
 use local_catquiz\local\status;
 use local_catquiz\teststrategy\preselect_task;
@@ -42,9 +44,10 @@ use moodle_exception;
  */
 class firstquestionselector extends preselect_task {
     /**
+     * The minimum population before issue #181; the setting decides now (population_policy), this is its default.
      * @var int
      */
-    const MINIMUM_PARAMS_FOR_ESTIMATE = 50;
+    const MINIMUM_PARAMS_FOR_ESTIMATE = population_policy::DEFAULT_MINIMUM;
 
     /**
      * @var int
@@ -124,6 +127,9 @@ class firstquestionselector extends preselect_task {
 
         if ($meanability === null) {
             $startability = $this->set_start_ability($context['selectfirstquestion'], 0.0, 1.0);
+            // Issue #181 DoD01 (re-audit 02.12.2026): what the start used, in the trace - no person's own value here.
+            timeline::note('start_source', 'default');
+            timeline::note('start_ability', $startability);
             $context['person_ability'][$this->context['catscaleid']] = $startability;
             $context['progress']->set_ability($startability, $context['catscaleid']);
             $context['se'][$this->context['catscaleid']] = 1.0;
@@ -132,6 +138,9 @@ class firstquestionselector extends preselect_task {
 
         $items = $this->get_items();
         $se = catscale::get_standarderror($meanability, $items, 1.0);
+        timeline::note('start_source', 'population');
+        timeline::note('start_mean', (float) $meanability);
+        timeline::note('start_se', (float) $se);
         $context['person_ability'][$this->context['catscaleid']] = $this->set_start_ability(
             $context['selectfirstquestion'],
             $meanability,
@@ -268,17 +277,37 @@ class firstquestionselector extends preselect_task {
      * If there are not enough abilities for a good estimate, returns null
      */
     protected function get_mean_ability() {
-        $abilities = catquiz::get_person_abilities(
-            $this->context['contextid'],
-            [$this->context['catscaleid']]
-        );
+        // Issue #181: the minimum population is a setting (population_policy); 0 switches it off - then the population
+        // is not read at all.
+        $policy = population_policy::of_context($this->context);
+        if (!$policy['enabled']) {
+            timeline::note('population_read', false);
+            return null;
+        }
+        // Issue #181 AK02 (re-audit 01.12.2026): only finite abilities count, as in the estimation of the first ability
+        // (updatepersonability) - one rule, population_policy::finite_abilities(). The admissible rows of the database
+        // are unchanged; the mean of finite values is the same sum as before.
+        $abilities = population_policy::finite_abilities($this->get_population());
+        timeline::note('population_n', count($abilities));
 
-        if (!$abilities || count($abilities) < self::MINIMUM_PARAMS_FOR_ESTIMATE) {
+        if (!$abilities || !population_policy::suffices($policy, count($abilities))) {
             return null;
         }
 
-        $meanability = array_sum(array_map(fn ($pp) => floatval($pp->ability), $abilities)) / count($abilities);
+        $meanability = array_sum($abilities) / count($abilities);
         return $meanability;
+    }
+
+    /**
+     * The abilities of the persons of the test in the scale (the admissible rows, catquiz::get_person_abilities()).
+     *
+     * @return array rows with ->ability
+     */
+    protected function get_population(): array {
+        return catquiz::get_person_abilities(
+            $this->context['contextid'],
+            [$this->context['catscaleid']]
+        ) ?: [];
     }
 
     /**
@@ -319,7 +348,8 @@ class firstquestionselector extends preselect_task {
     private function get_items() {
         // Create item list.
         $catscaleids = [$this->context['catscaleid'], ...catscale::get_subscale_ids($this->context['catscaleid'])];
-        $catscalecontext = catscale::get_context_id($this->context['catscaleid']);
+        // Issue #157: the CAT context of the attempt.
+        $catscalecontext = (int) ($this->context['contextid'] ?? 0) ?: catscale::get_context_id($this->context['catscaleid']);
         $items = model_item_param_list::get(
             $catscalecontext,
             null,

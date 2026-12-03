@@ -123,7 +123,17 @@ if ($hassiteconfig) {
         get_string('time_penalty_threshold_name', 'local_catquiz'),
         get_string('time_penalty_threshold_desc', 'local_catquiz'),
         10,
-        '/^[1-9]\d*$/'
+        // Issue #182: 0 switches the penalty off; at most 5 digits.
+        \local_catquiz\local\time_penalty_policy::PATTERN
+    ));
+
+    // Issue #181: the minimum population for a start value and a prior from other persons; 0 switches it off.
+    $settings->add(new admin_setting_configtext(
+        'local_catquiz/population_minimum',
+        get_string('population_minimum_name', 'local_catquiz'),
+        get_string('population_minimum_desc', 'local_catquiz'),
+        \local_catquiz\local\population_policy::DEFAULT_MINIMUM,
+        \local_catquiz\local\population_policy::PATTERN
     ));
 
     // Issue #14: optional measurement-uncertainty gating for categorical feedback.
@@ -181,6 +191,30 @@ if ($hassiteconfig) {
         get_string('progressretentiondays', 'local_catquiz'),
         get_string('progressretentiondays_desc', 'local_catquiz'),
         0,
+        PARAM_INT
+    ));
+
+    // Issue #85: the tabs of the result page beyond the main feedback load when opened.
+    $settings->add(new admin_setting_configcheckbox(
+        'local_catquiz/lazyfeedbacktabs',
+        get_string('lazyfeedbacktabs', 'local_catquiz'),
+        get_string('lazyfeedbacktabs_desc', 'local_catquiz'),
+        1
+    ));
+
+    // Issue #136: timeline of attempt requests, to find where the time to a question goes. Off by
+    // default; it writes one row per request of an attempt while it is on.
+    $settings->add(new admin_setting_configcheckbox(
+        'local_catquiz/attempttrace',
+        get_string('attempttrace', 'local_catquiz'),
+        get_string('attempttrace_desc', 'local_catquiz'),
+        0
+    ));
+    $settings->add(new admin_setting_configtext(
+        'local_catquiz/attempttraceretentiondays',
+        get_string('attempttraceretentiondays', 'local_catquiz'),
+        get_string('attempttraceretentiondays_desc', 'local_catquiz'),
+        14,
         PARAM_INT
     ));
 
