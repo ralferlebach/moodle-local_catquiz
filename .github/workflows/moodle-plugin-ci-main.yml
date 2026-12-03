@@ -167,21 +167,24 @@ jobs:
 
       - name: PHP Lint
         if: ${{ always() }}
-        run: set -o pipefail; moodle-plugin-ci phplint 2>&1 | tee ci-logs/phplint.log
+        run: set -o pipefail; moodle-plugin-ci phplint plugin 2>&1 | tee ci-logs/phplint.log
 
       - name: PHP Copy/Paste Detector
         continue-on-error: true
         if: ${{ always() }}
-        run: set -o pipefail; moodle-plugin-ci phpcpd 2>&1 | tee ci-logs/phpcpd.log
+        run: set -o pipefail; moodle-plugin-ci phpcpd plugin 2>&1 | tee ci-logs/phpcpd.log
 
       - name: PHP Mess Detector
         continue-on-error: true
         if: ${{ always() }}
-        run: set -o pipefail; moodle-plugin-ci phpmd 2>&1 | tee ci-logs/phpmd.log
+        run: set -o pipefail; moodle-plugin-ci phpmd plugin 2>&1 | tee ci-logs/phpmd.log
 
+      # The static checks look at the checkout (plugin), as in moodle-plugin-ci-dev.yml: the installed tree also holds
+      # the two catquizcentralhub plugins added above, which are separate repositories with their own CI. Checked
+      # here, their files failed this job (CI 03.12.2026, PSR12 file header in their lang files).
       - name: Moodle Code Checker
         if: ${{ always() }}
-        run: set -o pipefail; moodle-plugin-ci codechecker --max-warnings 0 --exclude=PSR1.Classes.ClassDeclaration,moodle.Commenting.TodoComment 2>&1 | tee ci-logs/codechecker.log
+        run: set -o pipefail; moodle-plugin-ci codechecker plugin --max-warnings 0 --exclude=PSR1.Classes.ClassDeclaration,moodle.Commenting.TodoComment 2>&1 | tee ci-logs/codechecker.log
 
       - name: Moodle PHPDoc Checker
         if: ${{ always() }}
