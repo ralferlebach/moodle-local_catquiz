@@ -41,7 +41,7 @@
  },
  "classes/catquiz.php::catquiz::get_sql_for_model_input": {
   "class": "calibration",
-  "ref": "Answers of the time window of the context; the join with the items repeats a step per item, model_responses::db_to_modelinput() keeps one answer per attempt and question. An item of the scale in another context adds the answers of this window: open decision (calibration input), not changed."
+  "ref": "Not #157 (the runtime pool): calibration input; unchanged - not part of this issue (02.12.2026)."
  },
  "classes/catquiz.php::catquiz::get_sql_for_new_responses": {
   "class": "fixed",
@@ -57,7 +57,7 @@
  },
  "classes/catquiz.php::catquiz::get_sql_for_questions_answered_per_person": {
   "class": "calibration",
-  "ref": "Statistics of the answers of the time window of the context, per person; no parameters."
+  "ref": "Not #157 (the runtime pool): calibration input; unchanged - not part of this issue (02.12.2026)."
  },
  "classes/catquiz.php::catquiz::get_unusable_item_counts_per_scale": {
   "class": "pool",
@@ -302,5 +302,89 @@
  "db/upgradelib.php::local_catquiz_upgrade_assign_itemparam_items": {
   "class": "upgrade",
   "ref": "One-time upgrade step on stored data; no pool read at runtime."
+ },
+ "reader:classes/catscale.php::catscale::get_testitems": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_the_item_of_the_context_with_its_parameters"
+ },
+ "reader:classes/catscale.php::catscale::load_pool": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_two_contexts_have_disjoint_pools"
+ },
+ "reader:classes/catscale.php::catscale::load_under_lock": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_two_contexts_have_disjoint_pools"
+ },
+ "reader:classes/local/statistics/statistics_diagnosis.php::statistics_diagnosis::testinfo_stages": {
+  "class": "admin",
+  "ref": "Diagnosis of the statistics: builds the pool of the context given without the cache and compares it with the cached one; read-only."
+ },
+ "reader:classes/local/validation/settings_validator.php::settings_validator::productive_items": {
+  "class": "pool",
+  "ref": "tests/local/validation/settings_validator_test.php::test_pilots_are_no_productive_capacity"
+ },
+ "reader:classes/output/catscalemanager/questions/cards/datacard.php::datacard::getrecord": {
+  "class": "admin",
+  "ref": "Manager view of one item of a scale; passes the CAT context of the view, the SQL filters lci.contextid."
+ },
+ "reader:classes/output/catscalemanager/questions/questiondetailview.php::questiondetailview::renderdata": {
+  "class": "admin",
+  "ref": "Manager detail view of one item; passes the CAT context of the view, the SQL filters lci.contextid."
+ },
+ "reader:classes/output/catscalemanager/questions/questionsdisplay.php::questionsdisplay::renderquestionstable": {
+  "class": "admin",
+  "ref": "Manager table of the items of a scale; passes the CAT context of the view, the SQL filters lci.contextid."
+ },
+ "reader:classes/teststrategy/context/loader/questions_loader.php::questions_loader::load": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_the_item_of_the_context_with_its_parameters"
+ },
+ "reader:classes/teststrategy/feedback_helper.php::feedback_helper::get_testitems_for_catscale": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_other_contexts_do_not_change_the_pool"
+ },
+ "reader:classes/teststrategy/feedbackgenerator/personabilities.php::personabilities::get_testitems_for_catscale": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_other_contexts_do_not_change_the_pool"
+ },
+ "reader:classes/teststrategy/strategy.php::strategy::get_all_available_testitems": {
+  "class": "pool",
+  "ref": "tests/local/pool/context_item_pool_test.php::test_other_contexts_do_not_change_the_pool"
+ },
+ "reader:cli/compare_versions.php::{closure}": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/explain_hotqueries.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_cache_purge_race.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_pool_invalidation.php::measure_pool_read": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_pool_sql.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_runtime_pool.php::measure_counts": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_runtime_pool.php::measure_once": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_screens.php::{closure}": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
+ },
+ "reader:cli/measure_single_flight_wave.php::(file)": {
+  "class": "cli",
+  "ref": "Measurement or diagnosis on a test site; reads the pool of the context given, writes nothing of a person."
  }
 }

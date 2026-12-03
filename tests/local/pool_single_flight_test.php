@@ -176,12 +176,21 @@ final class pool_single_flight_test extends advanced_testcase {
      * @param int $scale
      */
     private function expire(int $scale): void {
+        $this->expire_key(catscale::pool_key($this->contextid, false, $this->scaleids[$scale], []));
+        $this->assertFalse($this->stored($scale), 'Expired.');
+    }
+
+    /**
+     * Lets an entry of the store of the pools expire, as its lifetime of 600 s does.
+     *
+     * @param string $key
+     */
+    private function expire_key(string $key): void {
         $poolcache = cache::make('local_catquiz', 'runtimepool');
-        $key = catscale::pool_key($this->contextid, false, $this->scaleids[$scale], []);
         $store = (new \ReflectionMethod($poolcache, 'get_store'))->invoke($poolcache);
         $parsed = (new \ReflectionMethod($poolcache, 'parse_key'))->invoke($poolcache, $key);
         $data = $store->get($parsed);
-        $this->assertNotFalse($data, 'The pool is in the store before it expires.');
+        $this->assertNotFalse($data, 'The entry is in the store before it expires.');
         if ($data instanceof \core_cache\ttl_wrapper) {
             // A store without a lifetime of its own: the cache keeps it with the data.
             $this->assertTrue($store->set($parsed, new \core_cache\ttl_wrapper($data->data, -10)));
@@ -193,7 +202,6 @@ final class pool_single_flight_test extends advanced_testcase {
             clearstatcache();
             $this->reset_store_index($store);
         }
-        $this->assertFalse($this->stored($scale), 'Expired.');
     }
 
     /**
@@ -309,6 +317,28 @@ final class pool_single_flight_test extends advanced_testcase {
             $this->assertSame('evicted_or_expired', $stat['reason'], 'The pool of this revision ran out.');
         }
         $this->assertNotFalse($this->stored(0));
+    }
+
+    /**
+     * #180 AK4 (re-audit 02.12.2026): a real expiry takes the pool and the record of its revisions together - both have
+     * the lifetime of the store. The reason of the miss says what can be known: cold_or_expired, not cold. A pool gone
+     * alone (an eviction) still says evicted_or_expired. RED before: a real expiry was reported as cold.
+     */
+    public function test_a_real_expiry_is_not_reported_as_cold(): void {
+        // Each read in a process of its own: no static acceleration of this process in between.
+        $first = $this->stats_of($this->at_the_same_time(1, fn(int $i) => $this->read_pool(0)));
+        $this->assertSame(1, array_sum(self::loads($first)));
+        $this->assertSame('cold_or_expired', $first[0]['reason'], 'Never built: not told apart from expired.');
+
+        $this->expire(0);
+        $this->expire_key('last_' . catscale::pool_base_key($this->contextid, false, $this->scaleids[0], []));
+        $again = $this->stats_of($this->at_the_same_time(1, fn(int $i) => $this->read_pool(0)));
+        $this->assertSame(1, array_sum(self::loads($again)));
+        $this->assertSame('cold_or_expired', $again[0]['reason'], 'Pool and record ran out together.');
+
+        $this->expire(0);
+        $evicted = $this->stats_of($this->at_the_same_time(1, fn(int $i) => $this->read_pool(0)));
+        $this->assertSame('evicted_or_expired', $evicted[0]['reason'], 'The pool alone is gone.');
     }
 
     /**
@@ -493,7 +523,7 @@ final class pool_single_flight_test extends advanced_testcase {
         catscale::$poolstats = [];
         (new catscale($this->scaleids[0]))->get_testitems($this->contextid, false);
         $stat = catscale::$poolstats[0];
-        $this->assertSame('cold', $stat['reason'], 'No record of a revision was written for the pool that was not there.');
+        $this->assertSame('cold_or_expired', $stat['reason'], 'No revision recorded for a pool not there.');
         $this->assertSame(1, $stat['loads']);
         $this->assertTrue($stat['published']);
         $this->assertNotFalse($this->stored(0));

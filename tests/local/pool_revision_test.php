@@ -238,7 +238,7 @@ final class pool_revision_test extends advanced_testcase {
     public function test_a_change_is_never_lost_to_a_creation_holding_the_lock(): void {
         $this->resetAfterTest();
         pool_revision::cache()->purge();
-        pool_revision::$bumpstats = ['locked' => 0, 'relocked' => 0, 'unlocked' => 0];
+        pool_revision::$bumpstats = array_fill_keys(['locked', 'relocked', 'unlocked', 'deferred', 'createfailed'], 0);
         $before = pool_revision::of(5, 7);
         $calls = 0;
         pool_revision::$locker = function (int $timeout) use (&$calls) {
@@ -258,7 +258,10 @@ final class pool_revision_test extends advanced_testcase {
         }
         $this->assertNotSame('heldbycreation', pool_revision::cache()->get('r7'), 'The change was lost to the creation.');
         $this->assertNotSame($before, pool_revision::of(5, 7));
-        $this->assertSame(['locked' => 0, 'relocked' => 1, 'unlocked' => 0], pool_revision::$bumpstats);
+        $this->assertSame(
+            ['locked' => 0, 'relocked' => 1, 'unlocked' => 0, 'deferred' => 0, 'createfailed' => 0],
+            pool_revision::$bumpstats
+        );
 
         // Not had twice: written anyway, counted, reported.
         $before = pool_revision::of(5, 7);
@@ -271,6 +274,65 @@ final class pool_revision_test extends advanced_testcase {
         $this->assertDebuggingCalled();
         $this->assertNotSame($before, pool_revision::of(5, 7));
         $this->assertSame(1, pool_revision::$bumpstats['unlocked']);
+        $this->assertSame(1, pool_revision::$bumpstats['deferred'], 'Written again later by a task.');
+    }
+
+    /**
+     * Issue #180 AK2 (re-audit 02.12.2026): a change that may not have stuck is written again with new tokens by a
+     * task under the lock - not had twice while a creation writes over the unlocked write, or not taken by the store.
+     * A creation whose tokens the store does not take builds under tokens nobody reads; nothing fails. RED before: the
+     * creation's token stayed until the lifetime ran out, and the answer of set_many() was not read.
+     */
+    public function test_a_change_that_may_not_have_stuck_is_written_again(): void {
+        $this->resetAfterTest();
+        pool_revision::cache()->purge();
+        pool_revision::$bumpstats = array_fill_keys(['locked', 'relocked', 'unlocked', 'deferred', 'createfailed'], 0);
+        pool_revision::of(5, 7);
+
+        // The lock not had twice; a creation that read the key as missing writes over the unlocked write.
+        pool_revision::$locker = fn(int $timeout) => false;
+        pool_revision::$writer = function (array $tokens): int {
+            $written = pool_revision::cache()->set_many($tokens);
+            pool_revision::cache()->set('r7', 'heldbycreation');
+            return $written;
+        };
+        try {
+            pool_revision::scale_changed(7);
+        } finally {
+            pool_revision::$locker = null;
+            pool_revision::$writer = null;
+        }
+        $this->assertDebuggingCalled();
+        $this->assertSame('heldbycreation', pool_revision::cache()->get('r7'));
+        $this->assertSame(1, pool_revision::$bumpstats['deferred']);
+        $this->runAdhocTasks(\local_catquiz\task\pool_revision_rebump::class);
+        $this->assertNotSame('heldbycreation', pool_revision::cache()->get('r7'), 'Lost to the creation.');
+
+        // The lock had, the store does not take the tokens: written again later.
+        $before = pool_revision::cache()->get('r7');
+        pool_revision::$writer = fn(array $tokens): int => 0;
+        try {
+            pool_revision::scale_changed(7);
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->assertDebuggingCalled();
+        $this->assertSame($before, pool_revision::cache()->get('r7'), 'Nothing stuck.');
+        $this->assertSame(2, pool_revision::$bumpstats['deferred']);
+        $this->runAdhocTasks(\local_catquiz\task\pool_revision_rebump::class);
+        $this->assertNotSame($before, pool_revision::cache()->get('r7'), 'The change was lost to the store.');
+
+        // A creation the store does not take: the request has its tokens, nothing fails, it is counted.
+        pool_revision::cache()->purge();
+        pool_revision::$writer = fn(array $tokens): int => 0;
+        try {
+            $revision = pool_revision::of(5, 7);
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->assertSame(4, count(explode('.', $revision)));
+        $this->assertSame(1, pool_revision::$bumpstats['createfailed']);
+        $this->assertFalse(pool_revision::cache()->get('r7'));
     }
 
     /**
@@ -368,7 +430,11 @@ final class pool_revision_test extends advanced_testcase {
                 pool_revision::params_changed($this->contexts['C1'], [$this->scales['R1']]);
             }
             $this->assertCount(10, array_unique($keys), 'Ten revisions, ten keys.');
-            $this->assertFalse($cache->get($keys[0]), 'Nine replaced within the grace: the oldest goes (budget of 8).');
+            $this->assertSame(
+                catscale::REPLACED,
+                $cache->get($keys[0]),
+                'Nine replaced within the grace: the oldest goes (budget of 8) - marked, not deleted.'
+            );
             foreach (array_slice($keys, 1, 9, true) as $i => $key) {
                 $this->assertNotFalse($cache->get($key), "The pool of revision $i stays within the grace.");
             }
@@ -376,10 +442,66 @@ final class pool_revision_test extends advanced_testcase {
             $scale->get_testitems($this->contexts['C1'], true);
             $current = catscale::pool_key($this->contexts['C1'], true, $this->scales['R1'], []);
             foreach (array_slice($keys, 0, 9, true) as $i => $key) {
-                $this->assertFalse($cache->get($key), "Revision $i: replaced longer than the grace ago, dropped.");
+                $this->assertSame(catscale::REPLACED, $cache->get($key), "Revision $i: replaced before the grace, dropped.");
             }
             $this->assertNotFalse($cache->get($keys[9]), 'Replaced just now: stays.');
             $this->assertNotFalse($cache->get($current));
+        } finally {
+            catscale::$now = null;
+        }
+    }
+
+    /**
+     * #179 (re-audit 02.12.2026): a store that does not take the mark of a dropped pool, or the record of the revisions,
+     * says so and keeps what it could not drop in the record - tried again with the next change; nothing is lost
+     * silently, and nothing but marks is written over (no pool of now, no key of another scope).
+     */
+    public function test_a_store_that_does_not_take_a_mark_says_so_and_tries_again(): void {
+        $this->resetAfterTest();
+        $keep = new \ReflectionMethod(catscale::class, 'keep_revisions');
+        $written = [];
+        $fail = true;
+        $store = [];
+        $cache = $this->createMock(\cache::class);
+        $cache->method('get')->willReturnCallback(function ($key) use (&$store) {
+            return $store[$key] ?? false;
+        });
+        $cache->method('set')->willReturnCallback(function ($key, $value) use (&$written, &$fail, &$store) {
+            $written[] = [$key, $value];
+            if ($fail && $value === catscale::REPLACED) {
+                return false;
+            }
+            $store[$key] = $value;
+            return true;
+        });
+        catscale::$now = 5000000;
+        catscale::$revisionstats = array_fill_keys(array_keys(catscale::$revisionstats), 0);
+        try {
+            $last = 'last_pool_1_1_9_all';
+            $store[$last] = ['current' => 'pool_1_1_9_all_a', 'old' => ['pool_1_1_9_all_z' => 1]];
+            $keep->invoke(null, $cache, $last, 'pool_1_1_9_all_b');
+            $this->assertDebuggingCalled();
+            $this->assertSame(1, catscale::$revisionstats['markfailed']);
+            $this->assertSame(
+                ['pool_1_1_9_all_z' => 1, 'pool_1_1_9_all_a' => 5000000],
+                $store[$last]['old'],
+                'Not marked: kept in the record.'
+            );
+            // The next change, the store takes the mark: the pool long replaced goes now.
+            $fail = false;
+            $keep->invoke(null, $cache, $last, 'pool_1_1_9_all_c');
+            $this->assertSame(catscale::REPLACED, $store['pool_1_1_9_all_z']);
+            $this->assertSame(['pool_1_1_9_all_a' => 5000000, 'pool_1_1_9_all_b' => 5000000], $store[$last]['old']);
+            $marked = array_column(array_filter($written, fn($w) => $w[1] === catscale::REPLACED), 0);
+            $this->assertSame(['pool_1_1_9_all_z', 'pool_1_1_9_all_z'], $marked, 'Only the dropped pool is written over.');
+
+            // The record itself is not taken: said so.
+            $cache2 = $this->createMock(\cache::class);
+            $cache2->method('get')->willReturn(false);
+            $cache2->method('set')->willReturn(false);
+            $keep->invoke(null, $cache2, $last, 'pool_1_1_9_all_d');
+            $this->assertDebuggingCalled();
+            $this->assertSame(1, catscale::$revisionstats['recordfailed']);
         } finally {
             catscale::$now = null;
         }

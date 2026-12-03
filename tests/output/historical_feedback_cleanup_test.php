@@ -274,6 +274,75 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
     }
 
     /**
+     * Writes what a case saw to an evidence file, when CATQUIZ_EVIDENCE_DIR names a directory (issue #159, re-audit
+     * of 02.12.2026: the rows before and after, per database). Without it nothing is written.
+     *
+     * @param string $case
+     * @param array $data
+     * @return void
+     */
+    private function evidence(string $case, array $data): void {
+        global $CFG, $DB;
+        $dir = getenv('CATQUIZ_EVIDENCE_DIR');
+        if (!$dir || !is_dir($dir)) {
+            return;
+        }
+        $line = [
+            'case' => $case,
+            'database' => $DB->get_dbfamily() . ' ' . ($DB->get_server_info()['version'] ?? ''),
+            'moodle' => $CFG->release,
+            'php' => PHP_VERSION,
+        ] + $data;
+        file_put_contents(
+            $dir . '/historical_feedback_cleanup.jsonl',
+            json_encode($line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n",
+            FILE_APPEND
+        );
+    }
+
+    /**
+     * The rows of an attempt the cleanup may touch or must leave: the head of its progress and its steps, its question
+     * usage, and the released result (the host attempt and the CAT attempt, without the stored data).
+     *
+     * @param int $attemptid adaptivequiz_attempt.id
+     * @param int $catattemptid
+     * @return array
+     */
+    private function rows(int $attemptid, int $catattemptid): array {
+        global $DB;
+        $host = (array) $DB->get_record('adaptivequiz_attempt', ['id' => $attemptid], '*', MUST_EXIST);
+        $cat = (array) $DB->get_record('local_catquiz_attempts', ['id' => $catattemptid], '*', MUST_EXIST);
+        $json = (string) $cat['json'];
+        unset($cat['json']);
+        return [
+            'attemptid' => $attemptid,
+            'catattemptid' => $catattemptid,
+            'head' => array_map('intval', array_keys(
+                $DB->get_records('local_catquiz_progress', ['attemptid' => $catattemptid], 'id', 'id')
+            )),
+            'steps' => array_map('intval', array_keys(
+                $DB->get_records('local_catquiz_progress_steps', ['catattemptid' => $catattemptid], 'id', 'id')
+            )),
+            'quba' => (int) $host['uniqueid'],
+            'quba_exists' => $DB->record_exists('question_usages', ['id' => $host['uniqueid']]),
+            'question_attempts' => $DB->count_records('question_attempts', ['questionusageid' => $host['uniqueid']]),
+            'host_attempt' => $host,
+            'cat_attempt' => $cat,
+            'stored_data_sha1' => sha1($json),
+        ];
+    }
+
+    /**
+     * The sections of a result page as evidence: length and checksum of the visible text per audience and section.
+     *
+     * @param array $page section => text
+     * @return array
+     */
+    private function digest(array $page): array {
+        return array_map(fn(string $text) => ['chars' => \core_text::strlen($text), 'sha1' => sha1($text)], $page);
+    }
+
+    /**
      * Every strategy whose result page differs in its sections.
      *
      * @return array
@@ -309,6 +378,9 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $this->assertTrue($DB->record_exists('local_catquiz_progress', ['attemptid' => $catattemptid]));
 
         $this->purge_caches();
+        $rowsbefore = $this->rows($attemptid, $catattemptid);
+        $this->assertNotEmpty($rowsbefore['head'], 'The head of the progress is there before the cleanup.');
+        $this->assertNotEmpty($rowsbefore['steps'], 'The steps of the progress are there before the cleanup.');
         $before = $this->result_page($attemptid);
         foreach ($before as $section => $text) {
             $this->assertStringNotContainsString('EXCEPTION', $text, "$section before the cleanup");
@@ -333,8 +405,18 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $this->purge_caches();
 
         $attemptsbefore = $DB->count_records('local_catquiz_attempts');
+        $rowsafter = $this->rows($attemptid, $catattemptid);
+        $this->assertSame([], $rowsafter['head'], 'The head of the progress is removed.');
+        $this->assertSame([], $rowsafter['steps'], 'Its steps are removed with it.');
+        // The released result is untouched: the host attempt, the CAT attempt and its stored data.
+        $this->assertSame($rowsbefore['host_attempt'], $rowsafter['host_attempt']);
+        $this->assertSame($rowsbefore['cat_attempt'], $rowsafter['cat_attempt']);
+        $this->assertSame($rowsbefore['stored_data_sha1'], $rowsafter['stored_data_sha1']);
         $after = $this->result_page($attemptid);
         $this->assertSame($before, $after, 'The same values and labels after the cleanup.');
+        $this->evidence('result page, strategy ' . $strategy . ', maximum ' . $maximum, [
+            'before' => $rowsbefore, 'after' => $rowsafter, 'page' => $this->digest($before), 'page_same' => $before === $after,
+        ]);
         // The rebuilt progress is read only, even when somebody saves it.
         $historical = \local_catquiz\teststrategy\progress::load_historical($attemptid, 'mod_adaptivequiz');
         $this->assertNotNull($historical);
@@ -760,5 +842,65 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $this->purge_caches();
         $after = $this->result_page($attemptid);
         $this->assert_rows_shown($after['student/graphicalsummary'], $removed);
+    }
+
+    /**
+     * Re-audit of 02.12.2026 (#159): old data in both respects - the history in the format before personability_after
+     * (issue #152) and the progress in the format before its steps (issue #177) - and the question usage of the attempt
+     * gone. The page is the same before and after the real cleanup, for the participant and the teacher; the head
+     * goes, the released result stays as it was.
+     */
+    public function test_an_old_history_without_question_usage_keeps_its_page_after_the_cleanup(): void {
+        global $DB;
+        $this->settings(LOCAL_CATQUIZ_STRATEGY_CLASSIC, 15);
+        $attemptid = $this->play_and_finish();
+        $catattemptid = (int) catquiz::get_cat_attempt_id($attemptid, 'mod_adaptivequiz');
+        // The progress in the format before #177: a head without steps.
+        \local_catquiz\local\attempt\progress_steps_maintenance::rollback([$catattemptid], true);
+        // The history in the format before #152.
+        $json = json_decode((string) $DB->get_field('local_catquiz_attempts', 'json', ['id' => $catattemptid]), true);
+        $this->assertNotEmpty($json['graphicalsummary_data']);
+        foreach ($json['graphicalsummary_data'] as &$row) {
+            $row['personability'] = $row['personability_after'] ?? null;
+            unset($row['personability_after'], $row['pilot']);
+        }
+        unset($row);
+        $DB->set_field('local_catquiz_attempts', 'json', json_encode($json), ['id' => $catattemptid]);
+        // The questions of the attempt no longer exist.
+        $uniqueid = (int) $DB->get_field('adaptivequiz_attempt', 'uniqueid', ['id' => $attemptid]);
+        \question_engine::delete_questions_usage_by_activity($uniqueid);
+        $this->purge_caches();
+
+        $rowsbefore = $this->rows($attemptid, $catattemptid);
+        $this->assertNotEmpty($rowsbefore['head']);
+        $this->assertSame([], $rowsbefore['steps'], 'The old format has no steps.');
+        $this->assertFalse($rowsbefore['quba_exists']);
+        $before = $this->result_page($attemptid);
+        foreach ($before as $section => $text) {
+            $this->assertStringNotContainsString('EXCEPTION', $text, "$section before the cleanup");
+        }
+
+        set_config('progressretention', 'minimal', 'local_catquiz');
+        ob_start();
+        (new cleanup_attempt_progress())->execute();
+        ob_end_clean();
+        $this->purge_caches();
+
+        $rowsafter = $this->rows($attemptid, $catattemptid);
+        $this->assertSame([], $rowsafter['head'], 'The head of the progress is removed.');
+        $stored = json_decode((string) $DB->get_field('local_catquiz_attempts', 'json', ['id' => $catattemptid]), true);
+        $this->assertCount(count($json['graphicalsummary_data']), $stored['retention_pilots'] ?? [], 'The pilot flags are kept.');
+        $this->assertSame(
+            json_decode(json_encode($json), true)['graphicalsummary_data'],
+            $stored['graphicalsummary_data'],
+            'The stored rows as they were.'
+        );
+        $this->assertSame($rowsbefore['host_attempt'], $rowsafter['host_attempt']);
+        $this->assertSame($rowsbefore['cat_attempt'], $rowsafter['cat_attempt']);
+        $after = $this->result_page($attemptid);
+        $this->assertSame($before, $after, 'The same values and labels after the cleanup.');
+        $this->evidence('old history (#152), old progress (#177), no question usage', [
+            'before' => $rowsbefore, 'after' => $rowsafter, 'page' => $this->digest($before), 'page_same' => $before === $after,
+        ]);
     }
 }

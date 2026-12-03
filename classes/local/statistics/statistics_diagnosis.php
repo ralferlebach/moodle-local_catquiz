@@ -502,7 +502,7 @@ final class statistics_diagnosis {
                 '... rows with parameters' => $withparams,
                 '... rows of an item of another CAT context' => $othercontext,
                 '... questions with parameters in this context, but a row without' => $calibratedasother,
-                'cache' => $cached === false ? 'no entry' : [
+                'cache' => !is_array($cached) ? 'no entry' : [
                     'questions' => count($cached),
                     'same as cold' => $signature($cached) === $signature($pool),
                 ],

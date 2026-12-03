@@ -72,7 +72,7 @@ use mod_adaptivequiz\local\attempt;
     'help' => false, 'setup' => false, 'confirm' => false, 'run' => false, 'items' => 2500, 'users' => 40,
     'strategy' => LOCAL_CATQUIZ_STRATEGY_LOWESTSUB, 'attempts' => 3, 'questions' => 26, 'minquestions' => 20,
     'semin' => 0.05, 'cold' => false, 'workers' => 1, 'worker' => -1, 'seed' => 4, 'json' => '',
-    'everyanswer' => false, 'hostend' => false, 'spanbytes' => false,
+    'everyanswer' => false, 'hostend' => false, 'spanbytes' => false, 'notimelimit' => false,
 ], ['h' => 'help']);
 
 // Issue #168 AK2 (decision 19.11.2026): per answer only the generators with a history part; --everyanswer runs every
@@ -88,6 +88,8 @@ if ($options['help'] || (!$options['setup'] && !$options['run'])) {
     cli_writeln('  --run                  Plays --attempts attempts of --strategy (default 4, LOWESTSUB),');
     cli_writeln('                         --questions at most (default 26), --cold, --workers=N, --seed, --json=FILE.');
     cli_writeln('  --everyanswer          Every feedback generator per answer, as before #168 AK2 (comparison).');
+    cli_writeln('  --notimelimit          No time limit of the test and the expiry policy none (matrix 6.1, re-audit');
+    cli_writeln('                         02.12.2026): a long attempt is not ended by the time.');
     cli_writeln('  --hostend              The end as the activity ends an attempt: the question usage finished and');
     cli_writeln('                         saved, then mod_adaptivequiz completes it (result, grades, event, finaliser).');
     exit(0);
@@ -284,12 +286,21 @@ $settings->catquiz_standarderrorgroup->catquiz_standarderror_min = (float) $opti
 $settings->catquiz_standarderrorgroup->catquiz_standarderror_max = 1.0;
 $settings->catquiz_pp_min_inc = 0.05;
 $settings->catquiz_includepilotquestions = false;
+if ($options['notimelimit']) {
+    $settings->catquiz_includetimelimit = 0;
+}
 $settings->json = json_encode($settings);
 
 $workers = max(1, (int) $options['workers']);
 if ($options['worker'] < 0) {
     // The coordinator: settings, a clean test, then the workers - each a process of its own, as concurrent requests.
     (new testenvironment($settings))->save_or_update();
+    if ($options['notimelimit'] && class_exists(\local_catquiz\local\attempt\expiry_policy::class)) {
+        \local_catquiz\local\attempt\expiry_policy::set_for_activity(
+            (int) $quizid,
+            \local_catquiz\local\attempt\expiry_policy::NONE
+        );
+    }
     $old = $DB->get_fieldset_select('adaptivequiz_attempt', 'id', 'instance = :i', ['i' => $quizid]);
     foreach (array_chunk($old, 500) as $chunk) {
         [$insql, $params] = $DB->get_in_or_equal($chunk);
@@ -319,7 +330,7 @@ if ($options['worker'] < 0) {
                 . ' --questions=' . (int) $options['questions'] . ' --minquestions=' . (int) $options['minquestions']
                 . ' --semin=' . (float) $options['semin'] . ' --seed=' . (int) $options['seed']
                 . ($options['cold'] ? ' --cold' : '') . ($options['everyanswer'] ? ' --everyanswer' : '')
-                . ($options['hostend'] ? ' --hostend' : '')
+                . ($options['hostend'] ? ' --hostend' : '') . ($options['notimelimit'] ? ' --notimelimit' : '')
                 . ' --json=' . escapeshellarg($out);
             $processes[] = [proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes), $pipes, $out];
         }
@@ -395,7 +406,12 @@ if ($options['worker'] >= 0) {
             $sql = ($DB->perf_get_queries_time() - $sqltime) * 1000;
             $spans = [];
             $spanbytes = [];
+            $cachebytes = null;
             foreach (timeline::get_spans() as $span) {
+                // Issue #177 (re-audit 02.12.2026): the bytes of the progress in the session cache (--spanbytes only).
+                if (isset($span['meta']['cache_bytes'])) {
+                    $cachebytes = max((int) $cachebytes, (int) $span['meta']['cache_bytes']);
+                }
                 // The encodings of the stored data lie deeper; they are taken by name (issue #168, re-audit 22.11.2026).
                 $deep = in_array($span['name'], ['progress:json_encode', 'feedback:json_encode'], true);
                 if ((($span['depth'] ?? 0) <= 2 || $deep) && $span['ms'] !== null) {
@@ -459,6 +475,7 @@ if ($options['worker'] >= 0) {
                 'events' => (int) $events['n'], 'eventtextbytes' => (int) $events['textbytes'],
                 'debugbytes' => $row ? (int) $row->debugbytes : 0,
                 'walbytes' => $walbefore !== null && $walafter !== null ? $walafter - $walbefore : null,
+                'cachebytes' => $cachebytes,
                 'qid' => (int) ($result[0] ?? 0), 'spans' => array_map(fn($ms) => round($ms, 2), $spans),
             ];
             if ($probe !== null) {

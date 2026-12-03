@@ -35,7 +35,8 @@ Das war die Ursache der 3 von 10 Läufen auf 4.5, in denen der Konkurrenztest de
 `catscale::$poolstats` hält je Request bis zu 100 Einträge. Bei eingeschaltetem Trace (`attempttrace`) gibt es den Span
 `pool:single_flight` mit diesen Metadaten:
 - `pool_scope` und `pool_revision`: je 12 Zeichen eines SHA-1;
-- `pool_miss_reason`: `cold` / `revision` / `evicted_or_expired`;
+- `pool_miss_reason`: `cold_or_expired` / `revision` / `evicted_or_expired` (02.12.2026: `cold_or_expired` statt `cold` - ohne
+  Revisionsdatensatz sind erster Bau und echter TTL-Ablauf nicht zu unterscheiden, der Datensatz läuft mit dem Pool ab);
 - `pool_lockwait_ms`;
 - `pool_recheck`: `hit` / `miss`;
 - `pool_loads`, `pool_published`, `pool_rows`;
@@ -64,7 +65,8 @@ Beides braucht Staging bzw. CLARA nach Freigabe.
 | Test | Nachweis |
 |---|---|
 | `test_a_cold_miss_of_many_processes_loads_once` (2 und 30 Prozesse) | Genau ein Laden, einmal veröffentlicht. Jeder andere Prozess hat den Pool unter der Sperre gelesen. |
-| `test_two_expiry_waves_load_once_each` | Zwei Wellen zu 30 Prozessen, dazwischen echter TTL-Ablauf: auf 4.5 über den `ttl_wrapper`, auf 5.x über die Zeit der Datei. Je Welle ein Laden; Grund `evicted_or_expired`. |
+| `test_a_real_expiry_is_not_reported_as_cold` | Pool und Revisionsdatensatz laufen gemeinsam ab: Grund `cold_or_expired`; nur der Pool weg: `evicted_or_expired` (02.12.2026). |
+| `test_two_expiry_waves_load_once_each` | Zwei Wellen zu 30 Prozessen, dazwischen echter TTL-Ablauf: auf 4.5 über den `ttl_wrapper`, auf 5.x über die Zeit der Datei. Je Welle ein Laden; Grund `evicted_or_expired` (nur der Pool ist abgelaufen). |
 | `test_several_pools_load_once_each_and_side_by_side` | 3 Scopes, 30 Prozesse: je Scope ein Laden. Die drei Loader warten unter ihren Sperren aufeinander; bei einer globalen Sperre liefe die Barriere ab. |
 | `test_a_failed_load_publishes_nothing_and_the_next_one_loads` | Ein Request bekommt den Fehler, die anderen den ganzen Pool. Genau ein weiteres Laden, einmal veröffentlicht. |
 | `test_a_change_of_the_items_during_the_load_is_loaded_again` | Echte Änderung nach der Abfrage und vor dem Vergleich: ein neuer Parameter (Schwierigkeit 1,75) und ein Item auf inaktiv, wie es die Schreiber des Plugins tun. Der Loader lädt erneut (2 Ladevorgänge) und veröffentlicht den Pool danach. Beide Requests bekommen ihn; der zweite liest ihn unter der Sperre. |

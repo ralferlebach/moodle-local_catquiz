@@ -294,6 +294,55 @@ final class runtime_pool_test extends advanced_testcase {
     }
 
     /**
+     * #179 (re-audit 02.12.2026): a reader that computed its key longer ago than the grace and than the budget of changes
+     * - nothing of its pool is kept any more - finds a file all the same, the mark of the dropped pool, and gets the pool
+     * of now: no unlinked file under it (on Moodle 4.5 the warning of fopen()), no pool of another revision.
+     * RED before: the file of its pool was deleted.
+     */
+    public function test_a_reader_after_the_grace_and_the_budget_gets_the_pool_of_now(): void {
+        $poolcache = cache::make('local_catquiz', 'runtimepool');
+        $store = (new \ReflectionMethod($poolcache, 'get_store'))->invoke($poolcache);
+        $this->assertInstanceOf(\cachestore_file::class, $store, 'The test steps through the file store.');
+        $file = function (string $key) use ($poolcache, $store): string {
+            $parsed = (new \ReflectionMethod($poolcache, 'parse_key'))->invoke($poolcache, $key);
+            return (new \ReflectionMethod($store, 'file_path_for_key'))->invoke($store, $parsed);
+        };
+        catscale::$now = 3000000;
+        catscale::$revisionstats = array_fill_keys(array_keys(catscale::$revisionstats), 0);
+        $read = null;
+        try {
+            $this->pool();
+            // The reader computes the key of its pool; before it reads, more changes than the budget, and the grace
+            // passes.
+            catscale::$beforeread = function (string $key) use (&$read, $file): void {
+                catscale::$beforeread = null;
+                $read = $key;
+                $this->assertFileExists($file($key));
+                for ($i = 0; $i <= catscale::$maxoldrevisions + 1; $i++) {
+                    pool_revision::scale_changed($this->scaleid);
+                    $this->pool();
+                }
+                catscale::$now += catscale::$revisiongrace + 1;
+                pool_revision::scale_changed($this->scaleid);
+                $this->pool();
+                // The file it found is still there, holding the mark.
+                $this->assertFileExists($file($key));
+            };
+            $pool = $this->pool();
+            $this->assertNotNull($read);
+            $this->assertNotSame($read, $this->key());
+            $this->assertSame(catscale::REPLACED, $poolcache->get($read));
+            $this->assertSame(1, catscale::$revisionstats['replacedread'], 'The reader read the mark: a miss.');
+            $this->assertSame(0, catscale::$revisionstats['markfailed']);
+            $this->assertEquals(array_keys($poolcache->get($this->key())), array_keys($pool), 'The pool of now.');
+            $this->assertDebuggingNotCalled();
+        } finally {
+            catscale::$beforeread = null;
+            catscale::$now = null;
+        }
+    }
+
+    /**
      * #179 (audit 28.11.2026; re-audit 30.11.2026 evening): a request that computed the key of the pool before a change
      * may still be reading that pool when other requests build the next ones. A model test of exactly the moment inside
      * cachestore_file::get(), step by step on the store of the test (the file store of Moodle in the CI): the reader
@@ -335,10 +384,11 @@ final class runtime_pool_test extends advanced_testcase {
             catscale::$now += catscale::$revisiongrace + 1;
             pool_revision::scale_changed($this->scaleid);
             $this->pool();
-            $this->assertFileDoesNotExist($file($before));
-            $this->assertFalse($poolcache->get($before));
-            $this->assertFalse($poolcache->get($keys[0]));
-            $this->assertFalse($poolcache->get($keys[1]));
+            // Re-audit 02.12.2026: written over with the mark, not unlinked - a reader still opens a file.
+            $this->assertFileExists($file($before));
+            $this->assertSame(catscale::REPLACED, $poolcache->get($before));
+            $this->assertSame(catscale::REPLACED, $poolcache->get($keys[0]));
+            $this->assertSame(catscale::REPLACED, $poolcache->get($keys[1]));
             $this->assertNotFalse($poolcache->get($keys[2]));
             $this->assertNotFalse($poolcache->get($this->key()));
         } finally {

@@ -165,7 +165,7 @@ class progress_retention {
      * the caller removes the progress only after this returned.
      *
      * @param int $catattemptid Id in local_catquiz_attempts.
-     * @return string[] What was kept: 'history', 'abilities', and NO_RESPONSES when it held no answer; or [UNREADABLE],
+     * @return string[] What was kept: 'history', 'abilities', 'pilots', and NO_RESPONSES when it held no answer; or [UNREADABLE],
      *     or [STORED_UNREADABLE] (the progress must stay).
      */
     public static function preserve_for_display(int $catattemptid): array {
@@ -208,10 +208,42 @@ class progress_retention {
                 $kept[] = 'abilities';
             }
         }
+        // Re-audit of 02.12.2026 (#159): rows stored before 14.10.2026 carry no pilot flag - the page read it from the
+        // played questions of the progress. It is kept for them (retention_pilots, question id => flag), copied, not
+        // computed, so that a row the page showed as no pilot item does not turn into an unknown one.
+        if (!array_key_exists('retention_pilots', $stored)) {
+            $pilots = self::pilots_from_progress($progress, (array) ($stored['graphicalsummary_data'] ?? []));
+            if ($pilots) {
+                $stored['retention_pilots'] = $pilots;
+                $kept[] = 'pilots';
+            }
+        }
         if ($kept) {
             $DB->set_field('local_catquiz_attempts', 'json', json_encode($stored), ['id' => $catattemptid]);
         }
         return $noresponses ? array_merge($kept, [self::NO_RESPONSES]) : $kept;
+    }
+
+    /**
+     * The pilot flags of the stored rows that carry none, as the progress holds them - copied, not computed.
+     *
+     * @param array $progress The decoded progress.
+     * @param array $rows The stored rows of the history.
+     * @return bool[] By question id; only rows without a flag whose question the progress played.
+     */
+    public static function pilots_from_progress(array $progress, array $rows): array {
+        $played = (array) ($progress['playedquestions'] ?? []);
+        $pilots = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || !isset($row['id']) || (array_key_exists('pilot', $row) && $row['pilot'] !== null)) {
+                continue;
+            }
+            $question = $played[$row['id']] ?? null;
+            if (is_array($question)) {
+                $pilots[(string) $row['id']] = !empty($question['is_pilot']);
+            }
+        }
+        return $pilots;
     }
 
     /**

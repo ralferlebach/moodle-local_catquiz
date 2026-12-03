@@ -81,7 +81,7 @@ function measure_pool_read(int $contextid, int $rootid): array {
     global $DB;
     $cache = cache::make('local_catquiz', 'runtimepool');
     $key = catscale::pool_key($contextid, true, $rootid, []);
-    $built = $cache->get($key) === false;
+    $built = !is_array($cache->get($key));
     $queries = $DB->perf_get_queries();
     $memory = memory_get_usage();
     $start = microtime(true);

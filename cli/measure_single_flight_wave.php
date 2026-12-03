@@ -79,6 +79,8 @@ if (is_readable('/proc/self/status') && preg_match('~VmRSS:\s+(\d+) kB~', file_g
 echo json_encode([
     'pid' => getmypid(), 'moodle' => $CFG->release, 'dbtype' => $CFG->dbtype, 'late_ms' => $late, 'ms' => $ms,
     'poolsize' => $size, 'error' => $error, 'queries' => $DB->perf_get_queries() - $queries,
-    'stats' => catscale::$poolstats, 'memory_kb' => (int) (memory_get_usage() / 1024),
+    // An engine before single-flight (#180) has no statistics of the load: null (A/B of the re-audit 02.12.2026).
+    'stats' => property_exists(catscale::class, 'poolstats') ? catscale::$poolstats : null,
+    'memory_kb' => (int) (memory_get_usage() / 1024),
     'peak_kb' => (int) (memory_get_peak_usage() / 1024), 'rss_kb' => $rss,
 ]) . "\n";

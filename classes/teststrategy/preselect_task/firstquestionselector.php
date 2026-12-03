@@ -27,6 +27,7 @@ namespace local_catquiz\teststrategy\preselect_task;
 use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\local\model\model_item_param_list;
+use local_catquiz\local\monitoring\timeline;
 use local_catquiz\local\population_policy;
 use local_catquiz\local\result;
 use local_catquiz\local\status;
@@ -126,6 +127,9 @@ class firstquestionselector extends preselect_task {
 
         if ($meanability === null) {
             $startability = $this->set_start_ability($context['selectfirstquestion'], 0.0, 1.0);
+            // Issue #181 DoD01 (re-audit 02.12.2026): what the start used, in the trace - no person's own value here.
+            timeline::note('start_source', 'default');
+            timeline::note('start_ability', $startability);
             $context['person_ability'][$this->context['catscaleid']] = $startability;
             $context['progress']->set_ability($startability, $context['catscaleid']);
             $context['se'][$this->context['catscaleid']] = 1.0;
@@ -134,6 +138,9 @@ class firstquestionselector extends preselect_task {
 
         $items = $this->get_items();
         $se = catscale::get_standarderror($meanability, $items, 1.0);
+        timeline::note('start_source', 'population');
+        timeline::note('start_mean', (float) $meanability);
+        timeline::note('start_se', (float) $se);
         $context['person_ability'][$this->context['catscaleid']] = $this->set_start_ability(
             $context['selectfirstquestion'],
             $meanability,
@@ -274,12 +281,14 @@ class firstquestionselector extends preselect_task {
         // is not read at all.
         $policy = population_policy::of_context($this->context);
         if (!$policy['enabled']) {
+            timeline::note('population_read', false);
             return null;
         }
         // Issue #181 AK02 (re-audit 01.12.2026): only finite abilities count, as in the estimation of the first ability
         // (updatepersonability) - one rule, population_policy::finite_abilities(). The admissible rows of the database
         // are unchanged; the mean of finite values is the same sum as before.
         $abilities = population_policy::finite_abilities($this->get_population());
+        timeline::note('population_n', count($abilities));
 
         if (!$abilities || !population_policy::suffices($policy, count($abilities))) {
             return null;

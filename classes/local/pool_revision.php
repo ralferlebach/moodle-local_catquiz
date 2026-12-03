@@ -71,8 +71,21 @@ final class pool_revision {
      */
     public static ?\Closure $locker = null;
 
-    /** @var array Counters of bump() (issue #180): tokens written late under the lock, written without it. */
-    public static array $bumpstats = ['locked' => 0, 'relocked' => 0, 'unlocked' => 0];
+    /**
+     * Test seam (issue #180, re-audit 02.12.2026): writes tokens instead of the store, as fn(array $tokens): int - the
+     * number written. A test lets the store fail, or lets a creation write in between.
+     * @var \Closure|null
+     */
+    public static ?\Closure $writer = null;
+
+    /**
+     * Counters (issue #180): bump() - tokens written under the lock, written late under it, written without it, a
+     * change written again later by a task (deferred); create_missing() - tokens the store did not take (createfailed).
+     * @var array
+     */
+    public static array $bumpstats = [
+        'locked' => 0, 'relocked' => 0, 'unlocked' => 0, 'deferred' => 0, 'createfailed' => 0,
+    ];
 
     /**
      * The revision of the pools of a scale in a CAT context.
@@ -128,8 +141,10 @@ final class pool_revision {
                     $missing[$key] = $tokens[$key];
                 }
             }
-            if ($missing) {
-                $cache->set_many($missing);
+            if ($missing && !self::write($missing)) {
+                // Not taken by the store (re-audit 02.12.2026): this request builds under tokens nobody else reads, the
+                // next one creates them again - a load too many, never a pool of another revision.
+                self::$bumpstats['createfailed']++;
             }
             return $tokens;
         } finally {
@@ -302,6 +317,11 @@ final class pool_revision {
      * them. Without the lock in time they are written anyway: a change must never be lost, and a token too many costs
      * a pool load, never a wrong pool.
      *
+     * Re-audit 02.12.2026: a change whose tokens may not have stuck - the lock not had twice (a creation may have
+     * written over the unlocked write), or the store not taking them - is written again with new tokens by a task
+     * (task\pool_revision_rebump), under the lock, until it sticks. The change is never lost silently; meanwhile a pool
+     * of the old data can be read at most until that task has run - counted and reported.
+     *
      * @param string[] $keys
      */
     private static function bump(array $keys): void {
@@ -315,10 +335,13 @@ final class pool_revision {
         $lock = self::lock();
         if ($lock) {
             try {
-                self::cache()->set_many($tokens);
+                $written = self::write($tokens);
                 self::$bumpstats['locked']++;
             } finally {
                 $lock->release();
+            }
+            if (!$written) {
+                self::defer(array_keys($tokens), 'the store did not take the tokens');
             }
             return;
         }
@@ -326,22 +349,86 @@ final class pool_revision {
         // never be lost. But create_missing() may be holding the lock right now, having read these keys as missing: its
         // write would then replace the token of this change with one of its own, and a pool built from the data before
         // the change could stay reachable under it. So the tokens are written once more under the lock, after the
-        // holder is done: no later create_missing() writes a key that is present. Only when the lock is not had a
-        // second time does the change stand on the unlocked write alone; that is counted and reported.
-        self::cache()->set_many($tokens);
+        // holder is done: no later create_missing() writes a key that is present.
+        $written = self::write($tokens);
         $lock = self::lock();
         if ($lock) {
             try {
-                self::cache()->set_many($tokens);
+                $written = self::write($tokens);
                 self::$bumpstats['relocked']++;
             } finally {
                 $lock->release();
             }
+            if (!$written) {
+                self::defer(array_keys($tokens), 'the store did not take the tokens');
+            }
             return;
         }
+        // The lock not had a second time: the change stands on the unlocked write, which a creation may have written
+        // over. It is written again by a task under the lock.
         self::$bumpstats['unlocked']++;
-        $names = implode(',', array_keys($tokens));
-        debugging('local_catquiz: pool revisions changed without their lock (issue #180): ' . $names, DEBUG_DEVELOPER);
+        self::defer(array_keys($tokens), 'the lock of the tokens was not had twice');
+    }
+
+    /**
+     * Writes new tokens for keys of a change under the lock - the task of a change that may not have stuck (issue
+     * #180, re-audit 02.12.2026).
+     *
+     * @param string[] $keys
+     * @param int $timeout seconds to wait for the lock
+     * @return bool whether the tokens were written under the lock
+     */
+    public static function bump_again(array $keys, int $timeout): bool {
+        $tokens = [];
+        foreach (array_unique($keys) as $key) {
+            $tokens[(string) $key] = self::new_token();
+        }
+        if (!$tokens) {
+            return true;
+        }
+        $saved = self::$locktimeout;
+        self::$locktimeout = $timeout;
+        try {
+            $lock = self::lock();
+        } finally {
+            self::$locktimeout = $saved;
+        }
+        if (!$lock) {
+            return false;
+        }
+        try {
+            return self::write($tokens);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Queues a change to be written again (issue #180, re-audit 02.12.2026).
+     *
+     * @param string[] $keys
+     * @param string $why
+     */
+    private static function defer(array $keys, string $why): void {
+        self::$bumpstats['deferred']++;
+        debugging(
+            'local_catquiz: pool revisions written again later (issue #180), ' . $why . ': ' . implode(',', $keys),
+            DEBUG_DEVELOPER
+        );
+        $task = new \local_catquiz\task\pool_revision_rebump();
+        $task->set_custom_data(['keys' => array_values($keys)]);
+        \core\task\manager::queue_adhoc_task($task);
+    }
+
+    /**
+     * Writes tokens to the store and says whether it took all of them.
+     *
+     * @param array $tokens key => token
+     * @return bool
+     */
+    private static function write(array $tokens): bool {
+        $written = self::$writer !== null ? (self::$writer)($tokens) : self::cache()->set_many($tokens);
+        return (int) $written === count($tokens);
     }
 
     /**
