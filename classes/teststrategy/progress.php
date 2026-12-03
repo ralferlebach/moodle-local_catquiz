@@ -2087,6 +2087,11 @@ class progress implements JsonSerializable {
     private function save_to_cache(): void {
         $cache = cache::make('local_catquiz', 'adaptivequizattempt');
         $cache->set(self::get_cache_key($this->catattemptid, (int) $this->attemptid, (string) $this->component), $this);
+        // Issue #177 AK2/AK13 (re-audit 02.12.2026): the bytes the session cache holds for the progress - only in a
+        // measurement of bytes (benchmark --spanbytes), never otherwise: it serializes once more.
+        if (\local_catquiz\local\monitoring\timeline::measures_bytes()) {
+            \local_catquiz\local\monitoring\timeline::note('cache_bytes', strlen(serialize($this)));
+        }
     }
 
     /**

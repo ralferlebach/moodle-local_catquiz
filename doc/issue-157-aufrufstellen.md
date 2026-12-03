@@ -63,6 +63,8 @@ konkrete Tests oder begründete Ausschlüsse“.
 **Verfahren:** `tests/local/pool/call_site_audit_test.php` zerlegt jede PHP-Datei unter `classes/` und `cli/` sowie
 `lib.php`, `db/upgrade.php` und `db/upgradelib.php` in Tokens. Gesucht wird außerhalb von Kommentaren nach
 `local_catquiz_items`, `local_catquiz_itemparams` und `activeparamid`. Jede Funktion mit Treffer ist eine Aufrufstelle.
+Re-Audit 02.12.2026: dazu die indirekten Leser des Laufzeitpools - jede Funktion, die `return_sql_for_catscalequestions`,
+`get_testitems`, `load_pool` oder `load_pool_once` aufruft (Schlüssel `reader:<Datei>::<Klasse>::<Funktion>`).
 `tests/fixtures/issue157_call_sites.json` ordnet jede Stelle einer Klasse zu, mit Test oder Begründung.
 
 Der Test prüft:
@@ -70,22 +72,22 @@ Der Test prüft:
 - Die Klassen `pool` und `fixed` nennen einen Test.
 - Jeder genannte Test existiert als Methode.
 
-Stand: 77 Stellen (1.3), 76 (1.2, ohne `is_ready_for_attempt()`).
+Stand 02.12.2026: 98 Stellen (1.3), 97 (1.2, ohne `is_ready_for_attempt()`); davon 21 indirekte Leser.
 
 | Klasse | Stellen | Bedeutung |
 |---|---|---|
-| `pool` | 8 | Laufzeitpool und Leser des Pools, Kontextfilter und auflösender Verweis; je ein Test |
+| `pool` | 8 + 8 Leser | Laufzeitpool und Leser des Pools, Kontextfilter und auflösender Verweis; je ein Test. Leser: Strategie (`questions_loader`, `strategy`), Feedback/TI (`feedback_helper`, `personabilities`), Bereitschaft (`settings_validator`), Laden (`catscale`) - alle reichen den Kontext des Tests weiter |
 | `fixed` | 3 | in diesem Audit behoben, je ein Test (unten) |
 | `context` | 8 | liest oder schreibt in einem vom Aufrufer genannten Kontext |
-| `calibration` | 2 | Antworten aus dem Zeitfenster des Kontexts |
+| `calibration` | 2 | Kalibriereingabe - nicht Gegenstand von #157 (Laufzeitpool), unverändert |
 | `context-copy` | 4 | Verwaltungsaktion „Kontext kopieren“, schreibt nur in den neuen Kontext |
 | `by-id` | 15 | Lesen/Schreiben eines Items oder Parameters über seine ID; keine Wahl des Pools |
 | `progress` | 6 | Parameter-ID, die der Versuch bei der Ausgabe festgehalten hat |
 | `integrity` | 6 | lesende Diagnose, absichtlich ungefiltert |
 | `assignment` | 2 | Zuordnungsregel Skala/Vorfahre/Teilskala über alle Kontexte (Entscheidung offen, unten) |
-| `admin` | 5 | Übersichtszählungen der Verwaltung über alle Kontexte, ohne Parameter |
+| `admin` | 5 + 4 Leser | Übersichtszählungen der Verwaltung über alle Kontexte, ohne Parameter. Leser: Verwaltungsansichten der Skala (`datacard`, `questiondetailview`, `questionsdisplay`) mit dem CAT-Kontext der Ansicht, Diagnose der Statistik |
 | `event` | 5 | nennt nur die Tabelle des Ereignisobjekts |
-| `cli` | 10 | Mess-, Seed- und Reproduktionsskripte der Entwicklung |
+| `cli` | 10 + 9 Leser | Mess-, Seed- und Reproduktionsskripte der Entwicklung |
 | `upgrade` | 3 | einmalige Upgrade-Schritte |
 
 **Befunde, behoben (beide Linien, wo vorhanden):**
@@ -98,20 +100,10 @@ Stand: 77 Stellen (1.3), 76 (1.2, ohne `is_ready_for_attempt()`).
 
 Zahntests: je Fix einer, dazu einer für die Manifestprüfung (neue Stelle ohne Einordnung). Alle rot (Nachweise).
 
-**Nicht geändert, Entscheidung nötig:**
+**Nicht Gegenstand von #157, unverändert:**
 
-- `catquiz::get_sql_for_model_input()` (Kalibriereingabe) verbindet die Antworten des Kontextfensters mit den Items der
-  Skalen ohne `lci.contextid`.
-  - Doppelte Zeilen sind ohne Wirkung: `model_responses::db_to_modelinput()` behält eine Antwort je Versuch und Frage.
-  - Ein Item der Skala, das nur in einem anderen Kontext liegt, liefert aber Antworten des Fensters mit.
-  - Nach dem Vertrag (§0) gehört es nicht dazu. Eine Änderung verschiebt die Kalibrierung und bleibt deshalb eine
-    fachliche Entscheidung.
-- `catscale::is_assigned_to_parent_scale()` und `is_assigned_to_subscale()` prüfen die Zuordnungsregel über alle
-  Kontexte. Keine Frage darf in einer Skala und ihrem Vorfahren bzw. ihrer Teilskala liegen. Ob die Regel je Kontext
-  gilt, ist eine Entscheidung zur Skalenstruktur, nicht zum Pool.
-
-**Alt-Pilot-RED am Laufzeitpool (01.12.2026):** Die Mutation der alten Regel macht
-`context_item_pool_test::test_the_item_of_the_context_with_its_parameters` rot (ältere ID zuerst). Alte Regel: Item aus
-allen Kontexten, die kleinste Item-ID gewinnt. Verwendet wurden explizite `contextid`, `itemid`, `activeparamid` und
-`catscaleid`.
-
+- `catquiz::get_sql_for_model_input()` und `get_sql_for_questions_answered_per_person()` (Klasse `calibration`): die
+  Eingabe der Kalibrierung. #157 betrifft den Laufzeitpool; die Kalibrierung ist ein eigener Pfad und bleibt, wie sie
+  ist (02.12.2026).
+- `catscale::is_assigned_to_parent_scale()` und `is_assigned_to_subscale()` (Klasse `assignment`): die Regel beim
+  Zuordnen einer Frage zu einer Skala, nicht der Laufzeitpool; unverändert.

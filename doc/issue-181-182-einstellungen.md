@@ -51,8 +51,42 @@ Unverändert:
   Was dazwischen wegfällt, zählt `policiesdropped` (im Export `+n dropped`).
 - Für das Lab: Fehlt die Klasse, ist die Engine älter. Dann gilt 50; „unbekannt“ bedeutet nicht „aus“.
 
-**Nicht umgesetzt:**
-- Der Guard des Labs (#181 AK05, eigenes Repo); er soll `population_policy::effective()` lesen.
+**Nicht in diesem Plugin:**
+- Der Guard des Labs (#181 AK05) liegt im Lab-Repository (`population_guard::policy`, liest enabled/disabled/unknown).
+  Er ist nicht Teil dieses Plugins und wird hier nicht geprüft. (Korrektur vom 02.12.2026: Bisher stand hier, er sei
+  nicht umgesetzt.)
+
+**Wirkung im ganzen Lauf (#181 DoD01/02, 02.12.2026):** `tests/teststrategy/population_effect_test.php`.
+
+Ein flacher Pool: die Items der Simulation, alle in der Wurzelskala, für die die Population gelesen wird. In der
+Simulations-Fixture liegen sie in Teilskalen; dort unterscheidet kein Golden die Population.
+
+Je Fall laufen 5 Antworten mit FASTEST. Festgehalten wird, was der Lauf tatsächlich benutzt hat, aus der Spur
+(`timeline`):
+- erste Frage: `population_n`, `start_source`, `start_mean`/`start_se` bzw. `start_ability`;
+- jede Schätzung: `prior_source`, `prior_mean`, `prior_sd`, `population_n`. Bei einem eigenen Wert der Person wird nur
+  die Quelle notiert, nicht der Wert.
+
+Dazu kommen Fragen und Schätzungen nach jeder Antwort (`tests/fixtures/population_effect_goldens.json`).
+
+Die Fälle: aus/60, 1 mit 0/1 (Streuung 0), 25 mit 24/25/26, nicht gesetzt (50) mit 49/50/51, 400 mit 399/400/401, eigener
+früherer Wert.
+
+Mittelwert und Streuung werden im Test unabhängig aus der Population berechnet und gegen die benutzten Werte geprüft.
+`test_the_goldens_tell_the_population_apart` zeigt:
+- n−1 und n starten und schätzen verschieden und wählen ab der zweiten Frage verschieden. Die erste Frage ist in diesem
+  Pool bei 0 und 1,5 dieselbe.
+- Eine nicht erreichte Mindestgröße läuft wie „aus“.
+
+NaN/INF: Die Unit-Fälle oben gelten. MariaDB speichert keine NaN/INF in `DOUBLE`, deshalb gibt es dafür keinen
+DB-Lauf.
+
+Beobachtet, nicht geändert (fachliche Entscheidung):
+- Bei einem eigenen früheren Wert bestimmt dieser die erste Frage. Die erste Schätzung im Versuch nimmt Mittelwert und
+  Streuung aber aus der Population (einschließlich des eigenen Werts), nicht den eigenen Wert als Prior. Grund:
+  `get_initial_ability()` nimmt nur eine im Versuch berechnete Fähigkeit.
+- Im Populationszweig setzt `firstquestionselector` den Startwert in den Kontext, nicht in den Progress (der Zweig ohne
+  Population tut beides). Die Auswahl liest den Kontext; der Progress zeigt bis zur ersten Antwort 0.
 - E2E CLASSIC/adaptiv.
 - Kein Versprechen zur Kapazität.
 

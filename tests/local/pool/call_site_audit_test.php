@@ -39,6 +39,12 @@ final class call_site_audit_test extends \basic_testcase {
     private const TESTED = ['pool', 'fixed'];
 
     /**
+     * @var string[] The readers of the runtime pool (re-audit 02.12.2026): a call of one of them is an indirect site,
+     * listed as "reader:<file>::<class>::<function>".
+     */
+    private const READERS = ['return_sql_for_catscalequestions', 'get_testitems', 'load_pool', 'load_pool_once'];
+
+    /**
      * The plugin root.
      *
      * @return string
@@ -74,20 +80,26 @@ final class call_site_audit_test extends \basic_testcase {
         sort($files);
         $sites = [];
         foreach ($files as $file) {
-            foreach (self::sites_of(file_get_contents("$root/$file")) as $site) {
+            $code = file_get_contents("$root/$file");
+            foreach (self::sites_of($code) as $site) {
                 $sites[$file . '::' . $site] = true;
+            }
+            foreach (self::sites_of($code, true) as $site) {
+                $sites['reader:' . $file . '::' . $site] = true;
             }
         }
         return array_keys($sites);
     }
 
     /**
-     * The sites of one file.
+     * The sites of one file: the functions that name the tables or the reference - or, with $readers, the functions
+     * that call a reader of the runtime pool (self::READERS).
      *
      * @param string $code
+     * @param bool $readers
      * @return string[] "class::function" or "function"
      */
-    private static function sites_of(string $code): array {
+    private static function sites_of(string $code, bool $readers = false): array {
         $sites = [];
         $function = '(file)';
         $class = '';
@@ -122,10 +134,14 @@ final class call_site_audit_test extends \basic_testcase {
                     $stack[] = null;
                     continue;
                 }
-                if (
-                    !in_array($id, [T_COMMENT, T_DOC_COMMENT], true)
-                    && preg_match('~local_catquiz_items\b|local_catquiz_itemparams|activeparamid~i', $text)
-                ) {
+                if ($readers) {
+                    $iscall = $id === T_STRING && in_array($text, self::READERS, true)
+                        && in_array($last, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true);
+                } else {
+                    $iscall = !in_array($id, [T_COMMENT, T_DOC_COMMENT], true)
+                        && preg_match('~local_catquiz_items\b|local_catquiz_itemparams|activeparamid~i', $text);
+                }
+                if ($iscall) {
                     $name = is_string($pendingfunction) ? $pendingfunction : $function;
                     $sites[($class !== '' ? $class . '::' : '') . $name] = true;
                 }

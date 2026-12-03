@@ -167,6 +167,16 @@ final class timeline {
     }
 
     /**
+     * Whether a measurement of bytes is on (set_byte_probe(); issue #177, re-audit 02.12.2026): then steps may measure
+     * what they write elsewhere too - a cost a run without it does not have.
+     *
+     * @return bool
+     */
+    public static function measures_bytes(): bool {
+        return self::$byteprobe !== null && self::enabled();
+    }
+
+    /**
      * Opens a span.
      *
      * @param string $name Fixed name from the code, e.g. 'context:questions'.
@@ -271,7 +281,8 @@ final class timeline {
      * @param mixed $value
      */
     public static function note(string $key, $value): void {
-        if (!self::enabled() || !self::$open) {
+        // Without an open span first: a note outside a trace reads not even the switch (issue #181, 02.12.2026).
+        if (!self::$open || !self::enabled()) {
             return;
         }
         $index = end(self::$open);

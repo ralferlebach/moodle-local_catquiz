@@ -23,7 +23,9 @@
  *              questions with those it read first; counts reads, warnings of PHP (by message), exceptions, wrong pools.
  *   - purger:  clears the caches of an event of the plugin (cache_helper::purge_by_event(), the path of the core),
  *              by default changesinitemparams - it clears the revisions of the pools (runtimepoolrevision).
- *   - changer: gives the pool a new revision the way the plugin does (pool_revision::params_changed()), no purge.
+ *   - changer: gives the pool a new revision the way the plugin does (pool_revision::params_changed()), no purge;
+ *   - definitionpurger: clears the definitions of the pools and their revisions whole, as "Purge all caches" of an
+ *     administrator does (cache_helper::purge_by_definition(); re-audit 02.12.2026: asyncpurge of the file store).
  * Nothing in the database is changed; the pools are built anew while it runs. Warnings are counted and passed on to
  * PHP as they are, not suppressed. Output: one JSON line.
  *
@@ -45,14 +47,32 @@ require_once($CFG->dirroot . '/local/catquiz/lib.php');
 
 [$options] = cli_get_params([
     'help' => false, 'role' => 'reader', 'contextid' => 0, 'scaleid' => 0, 'start' => 0, 'seconds' => 20,
-    'event' => 'changesinitemparams', 'pause' => 2000,
+    'event' => 'changesinitemparams', 'pause' => 2000, 'grace' => null, 'budget' => null,
 ], ['h' => 'help']);
-if ($options['help'] || !in_array($options['role'], ['reader', 'purger', 'changer'], true)) {
+if ($options['help'] || !in_array($options['role'], ['reader', 'purger', 'changer', 'definitionpurger'], true)) {
     cli_writeln("Issue #179: readers of the runtime pool while caches are cleared.\n");
-    cli_writeln('  --role=reader|purger|changer  --contextid=N --scaleid=N (root scale)');
+    cli_writeln('  --role=reader|purger|changer|definitionpurger  --contextid=N --scaleid=N (root scale)');
     cli_writeln('  --start=UNIXTIME  common start  --seconds=N  duration (default 20)');
     cli_writeln('  --event=NAME      event of the purger (default changesinitemparams)  --pause=MICROSECONDS (default 2000)');
+    cli_writeln('  --grace=SECONDS --budget=N  retention of replaced pools for this run (catscale::$revisiongrace,');
+    cli_writeln('                    $maxoldrevisions); 0/0 drops every replaced pool at the next change - a stress of the');
+    cli_writeln('                    drop under readers (#179, re-audit 02.12.2026). Give the same to every process.');
     exit(0);
+}
+
+/**
+ * The store of a cache of the plugin, and for the file store whether it purges asynchronously.
+ *
+ * @param string $area
+ * @return string
+ */
+function measure_store(string $area): string {
+    $cache = cache::make('local_catquiz', $area);
+    $store = (new \ReflectionMethod($cache, 'get_store'))->invoke($cache);
+    if (!$store instanceof \cachestore_file) {
+        return get_class($store);
+    }
+    return 'cachestore_file, asyncpurge=' . (int) (new \ReflectionProperty($store, 'asyncpurge'))->getValue($store);
 }
 
 \core\session\manager::set_user(get_admin());
@@ -72,6 +92,12 @@ set_error_handler(function (int $errno, string $message) use (&$warnings, &$supp
     return false;
 }, E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE);
 
+if ($options['grace'] !== null) {
+    catscale::$revisiongrace = (int) $options['grace'];
+}
+if ($options['budget'] !== null) {
+    catscale::$maxoldrevisions = (int) $options['budget'];
+}
 $scale = new catscale($scaleid);
 $reference = null;
 if ($options['role'] === 'reader') {
@@ -105,6 +131,11 @@ while (microtime(true) < $end) {
                 pool_revision::params_changed($contextid, [$scaleid]);
                 usleep((int) $options['pause']);
                 break;
+            case 'definitionpurger':
+                cache_helper::purge_by_definition('local_catquiz', 'runtimepool');
+                cache_helper::purge_by_definition('local_catquiz', 'runtimepoolrevision');
+                usleep((int) $options['pause']);
+                break;
         }
         $count['operations']++;
     } catch (\Throwable $e) {
@@ -117,5 +148,8 @@ restore_error_handler();
 echo json_encode([
     'role' => $options['role'], 'pid' => getmypid(), 'moodle' => $CFG->release, 'contextid' => $contextid,
     'scaleid' => $scaleid, 'event' => $options['role'] === 'purger' ? $options['event'] : null,
+    'stores' => ['runtimepool' => measure_store('runtimepool'), 'runtimepoolrevision' => measure_store('runtimepoolrevision')],
+    'grace' => catscale::$revisiongrace, 'budget' => catscale::$maxoldrevisions,
+    'revisionstats' => property_exists(catscale::class, 'revisionstats') ? catscale::$revisionstats : null,
     'seconds' => (float) $options['seconds'], 'poolsize' => $reference === null ? null : count($reference),
 ] + $count + ['warnings' => $warnings, 'silenced' => $suppressed, 'exceptionkinds' => $exceptions]) . "\n";

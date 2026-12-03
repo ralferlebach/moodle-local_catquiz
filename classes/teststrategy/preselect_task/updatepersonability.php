@@ -32,6 +32,7 @@ use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\event\numeric_fallback_applied;
 use local_catquiz\local\monitoring\numeric_notice;
+use local_catquiz\local\monitoring\timeline;
 use local_catquiz\local\model\model_item_param_list;
 use local_catquiz\local\model\model_raschmodel;
 use local_catquiz\local\population_policy;
@@ -206,6 +207,17 @@ class updatepersonability extends preselect_task {
         $this->parentability = $this->get_initial_ability();
         $this->initialse = $this->set_initial_standarderror();
         $this->parentse = $this->initialse;
+        if (timeline::enabled()) {
+            // Issue #181 DoD01 (re-audit 02.12.2026): the start and the spread of the estimation, in the trace. An own
+            // ability is the person's value - only its source is noted, not the value.
+            $own = $this->ability_was_calculated($this->context['catscaleid'], false);
+            timeline::note('prior_source', $own ? 'own' : ($this->meanability !== null ? 'population' : 'default'));
+            if (!$own) {
+                timeline::note('prior_mean', (float) $this->parentability);
+                timeline::note('prior_sd', (float) $this->initialse);
+            }
+            timeline::note('population_n', $this->pastabilities === null ? null : count($this->pastabilities));
+        }
 
         $catscaleid = $this->progress->get_last_question()->catscaleid;
         $this->scalestoupdate = array_reverse(

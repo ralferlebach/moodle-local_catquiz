@@ -63,7 +63,7 @@ class graphicalsummary extends feedbackgenerator {
             [$rows, $otherscales] = history_completion::complete($rows, $otherscales, (int) $catattemptid);
         }
         if ($rows) {
-            $pilots = $this->pilot_flags($rows);
+            $pilots = $this->pilot_flags($rows, (array) ($feedbackdata['retention_pilots'] ?? []));
             [$chartrows, $otherscales] = self::without_pilots($rows, $pilots, $otherscales);
             $primaryscaleid = null;
             if (array_key_exists('graphicalsummary_primaryscale', $feedbackdata)) {
@@ -312,9 +312,10 @@ class graphicalsummary extends feedbackgenerator {
      * do not resolve (flag null, #157), the played pilot items of the progress tell.
      *
      * @param array $rows
+     * @param array $kept The flags the retention kept from the progress for rows without one (retention_pilots).
      * @return bool[] By row index.
      */
-    private function pilot_flags(array $rows): array {
+    private function pilot_flags(array $rows, array $kept = []): array {
         $pilotids = null;
         $flags = [];
         foreach ($rows as $index => $row) {
@@ -324,9 +325,11 @@ class graphicalsummary extends feedbackgenerator {
                 continue;
             }
             // Issue #159 (re-audit 01.12.2026 evening): after the retention the progress is rebuilt from the stored
-            // history - it knows no more than the row. Then the status stays unknown (null), never "no pilot".
+            // history - it knows no more than the row. Then the status stays unknown (null), never "no pilot" -
+            // unless the retention kept it from the progress (re-audit of 02.12.2026).
             if ($this->get_progress()->is_historical()) {
-                $flags[$index] = null;
+                $id = isset($row['id']) ? (string) $row['id'] : null;
+                $flags[$index] = $id !== null && array_key_exists($id, $kept) ? (bool) $kept[$id] : null;
                 continue;
             }
             if ($pilotids === null) {

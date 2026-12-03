@@ -138,3 +138,90 @@ Nach `admin/cli/upgrade.php` wurde neu gemessen.
 **Für den Betrieb heißt das:** Nach dem Einspielen von #180 muss das Upgrade laufen. Erst dann gilt die Definition ohne
 Static-Acceleration. Ein reiner Code-Austausch reicht nicht.
 
+
+## 5. Nachtrag 02.12.2026 abends: Markieren statt Löschen (Re-Audit 02.12.)
+
+### 5.1 Vertrag
+
+Das Plugin löscht keinen Schlüssel eines Pools mehr, den ein Leser halten könnte:
+- `catscale::keep_revisions()` schreibt einen ersetzten Pool, der aus Schonfrist oder Budget fällt, mit der Marke
+  `catscale::REPLACED` über. Es löscht ihn nicht.
+- Der Datei-Store schreibt dabei wie immer: temporäre Datei, dann `rename()` über die alte. Die Datei verschwindet nie.
+- Ein Leser, der die Datei gefunden hat (`file_exists()`), öffnet eine Datei. Das gilt auch, wenn er seinen Schlüssel
+  länger als 60 s oder mehr als 8 Änderungen vorher bestimmt hat. Er liest die Marke; das ist ein Fehltreffer, kein
+  Pool einer anderen Revision. Dann baut er unter der Sperre den Pool von jetzt (#180).
+- Das Byte-Budget bleibt: Eine Marke hat wenige Bytes. Sie geht mit der TTL von 600 s.
+
+### 5.2 Fehler des Stores sind explizit
+
+- Nimmt der Store die Marke nicht (`set()` false oder Ausnahme), bleibt der Schlüssel im Datensatz. Beim nächsten
+  Wechsel wird er erneut versucht.
+  - Meldung über `debugging()`, Zähler `catscale::$revisionstats['markfailed']`.
+  - Bis dahin bleibt der Pool liegen, längstens bis zur TTL.
+- Nimmt der Store den Datensatz der Revisionen nicht, gibt es eine Meldung und den Zähler `recordfailed`. Die mit
+  diesem Schritt ersetzten Pools bleiben dann bis zu ihrer TTL.
+- Fachlich ist beides ohne Folge: Gelesen wird nur der Schlüssel der aktuellen Revision.
+
+### 5.3 Purge des Kerns
+
+`runtimepool` hat keine Invalidierungsereignisse. Kein `purge_by_event()` leert ihn, und das Plugin leert ihn nie
+(`pool_revision::purge_others()` lässt ihn aus).
+
+Ganz geleert wird er nur durch:
+- „Alle Caches leeren“ einer Administratorin;
+- das Upgrade (`db/upgrade.php`).
+
+`runtimepoolrevision` wird von den Ereignissen geleert. Seine Einträge sind wenige Byte groß. Bleibt nur der Purge des
+Kerns unter einem Leser auf 4.5 (`fopen()` ohne `@`).
+
+Unterstützte Konfiguration für 4.5 mit Datei-Store: eine Instanz mit `asyncpurge` für `runtimepool` und
+`runtimepoolrevision`. Der Purge legt dann ein neues Verzeichnis an, die alten Dateien entfernt später ein Adhoc-Task.
+Auf 5.x ist der Fall durch `@fopen()` ein Fehltreffer.
+
+### 5.4 Tests
+
+- `runtime_pool_test::test_a_reader_after_the_grace_and_the_budget_gets_the_pool_of_now`:
+  - Ein Leser bestimmt seinen Schlüssel; danach kommen 10 Änderungen mit Neubau und das Ende der Schonfrist.
+  - Die Datei ist noch da und enthält die Marke.
+  - Der Leser bekommt den Pool von jetzt, es gibt keine Meldung.
+  - Gegenprobe mit `delete()` statt Marke: rot, die Datei fehlt.
+- `runtime_pool_test::test_a_reader_of_the_pool_before_a_change_still_reads_it`: Auch nach der Schonfrist bleibt die
+  Datei (mit Marke). Mit Löschen: rot.
+- `pool_revision_test::test_a_store_that_does_not_take_a_mark_says_so_and_tries_again`:
+  - Der Store nimmt die Marke nicht: Meldung, der Schlüssel bleibt im Datensatz, beim nächsten Wechsel wird markiert.
+  - Überschrieben wird nur der fallende Pool.
+  - Der Store nimmt den Datensatz nicht: Meldung.
+- `pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget`: prüft jetzt die Marke statt
+  „nicht vorhanden“.
+
+### 5.5 Messung auf der isolierten 4.5-Site
+
+Site `pw45`: Moodle 4.5.16, PHP 8.3, PostgreSQL 16, Datei-Store, Pool mit 420 Items. Drei Leser und ein Störer laufen je
+30 s, mit `cli/measure_cache_purge_race.php`. Neu sind die Rolle `definitionpurger` und die Optionen
+`--grace`/`--budget`.
+
+| Code | Store | Störer | Leser-Lesungen | falsch / leer | sichtbare Warnungen | Marken geschrieben / gescheitert |
+|---|---|---|---|---|---|---|
+| neu | Standard | Änderung 10/s, Schonfrist 0, Budget 0 | 4.234–4.488 | 0 / 0 | 0 | 292 / 0 |
+| alt (löscht) | Standard | Änderung 10/s, Schonfrist 0, Budget 0 | 2.562–5.676 | 0 / 0 | 0 | – |
+| neu | Standard | Änderung 10/s | 4.193–4.850 | 0 / 0 | 0 | 268 / 0 |
+| neu | asyncpurge | Änderung 10/s | 3.282–4.476 | 0 / 0 | 0 | 266 / 0 |
+| neu | Standard | Definitions-Purge 10/s | 4.085–4.704 | 0 / 0 | 0 | 142 / 0 |
+| neu | asyncpurge | Definitions-Purge 10/s | 21.484–22.206 | 0 / 0 | 0 | 0 / 0 |
+| alt | Standard | Definitions-Purge 10/s | 3.343–4.633 | 0 / 0 | 0 | – |
+
+Rohdaten: `race45`, `race45-drop`, `race45-10s`.
+
+**Lesart:**
+- Die Warnung des Kerns trat in echten Prozessen auch mit dem alten Code nicht auf. Das Fenster zwischen zwei
+  Systemaufrufen ist zu schmal, um es so zu treffen. Der Nachweis des Vertrags sind deshalb die deterministischen
+  Modelltests oben. Die Messung zeigt das Verhalten unter Last:
+  - keine falschen und keine leeren Pools;
+  - die Marken werden geschrieben, keine scheitert.
+- Mit `asyncpurge` sind Purges innerhalb derselben Sekunde ohne Wirkung. In 4.5 ist der Name des neuen Verzeichnisses
+  die Sekunde. Die Leser werden davon kaum berührt.
+- Unter Dauerfeuer (Änderung bzw. Purge alle 2 ms, Lauf `race45`) wird kaum noch ein Pool fertig. Die Leser bekommen
+  den technischen Fehler von #180, wie entworfen: alter wie neuer Code, ohne falsche Daten.
+
+**Nicht geprüft:** Redis und APCu stehen in dieser Umgebung nicht zur Verfügung. §4.1 ist für sie eine statische
+Bewertung, keine geprüfte Kompatibilität.

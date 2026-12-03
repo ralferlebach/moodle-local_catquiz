@@ -1,5 +1,55 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120301, 03.12.2026; Re-Audit vom 02.12.2026)
+
+Ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120301 und `adaptivequizcatmodel_catquiz` 2026120301. Der
+numerische IRT-Kern ist unverändert.
+
+- **#180 AK2:** Eine Änderung der Pool-Revisionen, die eventuell nicht hängen geblieben ist (Sperre zweimal nicht
+  erhalten, eine Erzeugung kann den ungesperrten Wert überschrieben haben; oder der Store nimmt die Tokens nicht an),
+  schreibt die Adhoc-Task `task\pool_revision_rebump` unter der Sperre mit neuen Tokens nach - bis es hält. Die Antwort
+  von `set_many()` wird gelesen; eine nicht angenommene Erzeugung wird gezählt (`createfailed`), ohne Fehler.
+- **#180 AK4:** Miss-Grund ohne Revisionsdatensatz heißt `cold_or_expired` statt `cold`: der Datensatz läuft mit dem Pool
+  ab, ein erster Bau und ein echter TTL-Ablauf sind nicht unterscheidbar.
+- **#180 AK3:** Test zur Isolation des Personen-Overlays (`tests/local/pool/person_overlay_test.php`).
+- **#157:** Der Aufrufstellen-Audit erfasst auch die indirekten Leser des Laufzeitpools (21 Stellen,
+  `reader:`-Schlüssel). Kalibriereingabe und Zuordnungsregel: nicht Gegenstand von #157, unverändert.
+- **#178:** `cancel_expired_attempts_race_test` prüft Note und Abschluss (gültiges Ergebnis) einmalig und idempotent.
+- **#161 AK10 entbehrliche Ladungen:** `strategy::check_item_params()` lud für jede gewählte Skala die Liste ihres
+  ganzen Teilbaums, nur um zu prüfen, ob sie leer ist. Gemessen: 48 ms eines warmen, 145 ms eines kalten Schritts bei 2.500
+  Items. Jetzt kommen die tiefsten Skalen zuerst. Hat eine Skala aktive Parameter, haben auch ihre Vorfahren welche: Im
+  einen CAT-Kontext des Versuchs wird deren Liste dafür nicht mehr geladen. Dieselbe Entscheidung, dieselbe Reihenfolge der
+  verworfenen Skalen. Test `check_item_params_test` mit Gegenprobe gegen das vollständige Laden.
+- **#161/#177 Messwerkzeuge (Matrix 6.1):**
+  - `strategy` misst `check_item_params`, `check_break` und `check_page_reload` als eigene Spannen; ohne Spur kostet das nichts.
+  - `benchmark_attempts.php --notimelimit`: kein Zeitlimit des Tests und Ablauf-Policy `none`.
+  - Bei `--spanbytes` werden die Bytes des Progress im Sitzungs-Cache gemessen (`cachebytes`, `timeline::measures_bytes()`).
+  - `measure_single_flight_wave.php` läuft auch auf einer Engine vor Single-Flight (A/B).
+- **#179 Leser und Aufbewahrung:** Ein ersetzter Pool, der aus Schonfrist oder Budget fällt, wird nicht mehr
+  gelöscht. Er wird mit der Marke `catscale::REPLACED` überschrieben; der Datei-Store schreibt dabei atomar über
+  `rename()`. Damit wird keine Datei unter einem Leser entfernt, auch nicht nach mehr als 60 s oder 8 Änderungen. Der
+  Leser liest die Marke als Fehltreffer.
+  - Scheitert die Marke oder der Datensatz, gibt es eine Meldung und einen Zähler (`catscale::$revisionstats`). Die
+    Marke wird beim nächsten Wechsel erneut versucht.
+  - `cli/measure_cache_purge_race.php`: neue Rolle `definitionpurger`, Optionen `--grace`/`--budget`, Angabe von
+    Store und `asyncpurge`.
+  - Messung auf der isolierten 4.5-Site, Doku §5.
+- **#181 DoD01/02:** Neuer `population_effect_test` auf einem flachen Pool (alle Items in der Wurzelskala). Fälle
+  0/1/25/50/400 mit n−1/n/n+1, Streuung 0 und eigenem früherem Wert.
+  - Die Spur (`timeline`, nur bei eingeschalteter Spur) hält fest, was Erstauswahl und Schätzung benutzt haben:
+    Quelle, Mittelwert, SE bzw. Streuung, Zahl der Personen. Eigene Werte der Person werden nur als Quelle notiert.
+  - Goldens in `tests/fixtures/population_effect_goldens.json`.
+  - `timeline::note()` prüft zuerst, ob eine Spanne offen ist; ohne Spur liest es nicht einmal den Schalter.
+  - Die Doku korrigiert die Aussage zum Lab-Guard.
+- **#159:** Zeilen der Historie im Format vor dem 14.10.2026 tragen kein Pilot-Kennzeichen. Die Seite las es aus dem
+  Progress; nach dem Cleanup zeigte sie diese Zeilen als „unbekannt“. Die Retention behält es jetzt für diese Zeilen
+  (`retention_pilots`, kopiert, nicht berechnet). Die gespeicherten Zeilen bleiben unverändert.
+- **#159:** `historical_feedback_cleanup_test` hält Kopf- und Schritt-IDs vor und nach dem Cleanup fest und prüft:
+  - Host- und CAT-Versuch bleiben unverändert;
+  - der Fall „alte Historie (#152), alter Progress (#177), keine Frageverwendung“.
+
+  Mit `CATQUIZ_EVIDENCE_DIR` schreibt er die Zeilen als Beleg.
+
 ## 1.3.2 (2026120201, 02.12.2026; Re-Audit vom 01.12.2026 abends)
 
 Re-Audit vom 01.12.2026 abends, ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120201 und

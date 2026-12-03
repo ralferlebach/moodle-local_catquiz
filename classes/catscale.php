@@ -82,6 +82,20 @@ class catscale {
     /** @var int Pools of replaced revisions kept per pool at most, within the grace too (memory budget, issue #179). */
     public static int $maxoldrevisions = 8;
 
+    /**
+     * @var string What the key of a dropped pool holds (issue #179, re-audit 02.12.2026): never a pool. A dropped pool
+     * is not deleted - its key is written over with this mark, as the store writes (the file store: a temporary file
+     * renamed over the old one), so that nothing is unlinked under a reader. A reader that reads it has a miss.
+     */
+    public const REPLACED = 'catquiz:pool-replaced';
+
+    /**
+     * @var array Counts of the retention of replaced pools in this process (issue #179): marked, markfailed (the mark
+     * could not be written - the pool stays until its lifetime, retried with the next change), recordfailed (the record
+     * of the revisions could not be written), replacedread (a reader read a mark).
+     */
+    public static array $revisionstats = ['marked' => 0, 'markfailed' => 0, 'recordfailed' => 0, 'replacedread' => 0];
+
     /** @var int|null Test seam (issue #179): the time of the retention of revisions; null: time(). */
     public static ?int $now = null;
 
@@ -535,9 +549,10 @@ class catscale {
         }
         // Issue #136: whether the pool came from the cache, and what a miss costs.
         timeline::start('pool:cache_lookup');
-        $testitems = $poolcache->get($poolkey);
+        $read = $poolcache->get($poolkey);
+        $testitems = self::pool_of($read);
         timeline::stop('pool:cache_lookup', [
-            'pool_cache' => $testitems !== false ? 'hit' : 'miss',
+            'pool_cache' => $testitems !== false ? 'hit' : ($read === self::REPLACED ? 'replaced' : 'miss'),
             'pool_items' => $testitems !== false ? count($testitems) : 0,
         ]);
 
@@ -665,7 +680,7 @@ class catscale {
                 // The revision may have changed while this request waited: the key of now, not the one of before.
                 $poolkey = $keyofnow();
                 $stat['revision'] = substr(sha1($poolkey), 0, 12);
-                $testitems = $poolcache->get($poolkey);
+                $testitems = self::pool_of($poolcache->get($poolkey));
                 $stat['recheck'] = $testitems !== false ? 'hit' : 'miss';
                 if ($testitems !== false) {
                     $stat['outcome'] = 'read after lock timeout';
@@ -734,7 +749,7 @@ class catscale {
             // The revision may have changed while this request waited, or during the load before: the key of now.
             $poolkey = $keyofnow();
             $stat['revision'] = substr(sha1($poolkey), 0, 12);
-            $testitems = $poolcache->get($poolkey);
+            $testitems = self::pool_of($poolcache->get($poolkey));
             if ($attempt === 1) {
                 $stat['recheck'] = $testitems !== false ? 'hit' : 'miss';
             }
@@ -808,8 +823,11 @@ class catscale {
     }
 
     /**
-     * Why a pool was not in the store (issue #180): cold (no pool of this scope yet), revision (the pool of another
-     * revision is the newest one), evicted_or_expired (the pool of this revision was built, and is gone).
+     * Why a pool was not in the store (issue #180): cold_or_expired (no record of the revisions of this scope: no pool
+     * built yet, or built and gone with its record - the record lives in the same store with the same TTL, so a real
+     * expiry and a first build are not told apart; re-audit 02.12.2026, before: 'cold'), revision (the pool of another
+     * revision is the newest one), evicted_or_expired (the record says the pool of this revision was built, and the
+     * pool is gone).
      *
      * @param \cache $poolcache
      * @param string $lastkey
@@ -819,7 +837,7 @@ class catscale {
     private static function miss_reason(\cache $poolcache, string $lastkey, string $poolkey): string {
         $current = self::read_revisions($poolcache, $lastkey)['current'];
         if (!is_string($current)) {
-            return 'cold';
+            return 'cold_or_expired';
         }
         return $current === $poolkey ? 'evicted_or_expired' : 'revision';
     }
@@ -870,7 +888,10 @@ class catscale {
      *   file and its opening in a request that was reading it (cachestore_file::get()).
      * - At most $maxoldrevisions replaced pools per pool (the budget of the store): beyond, the oldest go, within the
      *   grace too - a request that waited longer than $maxoldrevisions changes misses, and builds the pool of now
-     *   under the lock (load_pool_once()). No data of another revision, no warning as long as the budget holds.
+     *   under the lock (load_pool_once()). No data of another revision.
+     * - A pool that goes is written over with the mark REPLACED, not deleted (re-audit 02.12.2026): no file is
+     *   unlinked under a reader, also not one that waited longer than the grace or than $maxoldrevisions changes - it
+     *   reads the mark, a miss. The budget in bytes holds: a mark is a few bytes.
      * - Every pool goes at the latest with its lifetime in the store (600 s).
      * - Written under the lock of the pool scope only; readers take no lock.
      *
@@ -892,11 +913,59 @@ class catscale {
         asort($old);
         foreach ($old as $key => $replaced) {
             if ($now - $replaced > self::$revisiongrace || count($old) > max(0, self::$maxoldrevisions)) {
-                $poolcache->delete($key);
-                unset($old[$key]);
+                // Re-audit 02.12.2026: written over with a mark, not deleted - nothing is unlinked under a reader
+                // that found the file of the pool, however long ago it computed its key. A mark that could not be
+                // written stays in the record and is tried again with the next change; the pool goes at the latest
+                // with its lifetime.
+                if (self::store_write($poolcache, $key, self::REPLACED)) {
+                    self::$revisionstats['marked']++;
+                    unset($old[$key]);
+                } else {
+                    self::$revisionstats['markfailed']++;
+                    debugging('local_catquiz: a replaced runtime pool could not be marked; it stays until its lifetime '
+                        . '(retried with the next change).', DEBUG_DEVELOPER);
+                }
             }
         }
-        $poolcache->set($lastkey, ['current' => $poolkey, 'old' => $old]);
+        if (!self::store_write($poolcache, $lastkey, ['current' => $poolkey, 'old' => $old])) {
+            // The pools replaced with this step are not in the record: they stay until their lifetime (600 s).
+            self::$revisionstats['recordfailed']++;
+            debugging('local_catquiz: the record of the runtime pool revisions could not be written; replaced pools stay '
+                . 'until their lifetime.', DEBUG_DEVELOPER);
+        }
+    }
+
+    /**
+     * Writes to the store; whether it took the value (a store that answers false or throws did not).
+     *
+     * @param \cache $poolcache
+     * @param string $key
+     * @param mixed $value
+     * @return bool
+     */
+    private static function store_write(\cache $poolcache, string $key, $value): bool {
+        try {
+            return (bool) $poolcache->set($key, $value);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * A pool as read from the store, or false: the mark of a dropped pool (REPLACED) and anything that is no pool are a
+     * miss (issue #179).
+     *
+     * @param mixed $read
+     * @return array|false
+     */
+    private static function pool_of($read) {
+        if (is_array($read)) {
+            return $read;
+        }
+        if ($read === self::REPLACED) {
+            self::$revisionstats['replacedread']++;
+        }
+        return false;
     }
 
     /**

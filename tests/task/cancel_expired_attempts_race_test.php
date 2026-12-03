@@ -30,6 +30,7 @@ require_once($CFG->dirroot . '/mod/adaptivequiz/catmodel/catquiz/tests/fixtures/
 require_once($CFG->dirroot . '/mod/adaptivequiz/tests/fixtures/concurrent_processes.php');
 require_once($CFG->dirroot . '/mod/adaptivequiz/lib.php');
 require_once($CFG->dirroot . '/local/catquiz/lib.php');
+require_once($CFG->libdir . '/completionlib.php');
 
 /**
  * The time limit task against the requests of the person and the removals, in real processes over host, CAT model and
@@ -64,6 +65,13 @@ final class cancel_expired_attempts_race_test extends advanced_testcase {
             2
         );
         expiry_policy::set_for_activity((int) $this->scenario->adaptivequiz->id, 3600);
+        // Completion by a valid result (re-audit 02.12.2026, #178 DoD02): the end must leave it right, once.
+        $cm = $this->scenario->adaptivequiz->cm;
+        $DB->set_field('course', 'enablecompletion', 1, ['id' => $cm->course]);
+        $DB->set_field('adaptivequiz', 'completionvalidresult', 1, ['id' => $this->scenario->adaptivequiz->id]);
+        $DB->set_field('course_modules', 'completion', COMPLETION_TRACKING_AUTOMATIC, ['id' => $cm->id]);
+        rebuild_course_cache((int) $cm->course, true);
+        $this->scenario->adaptivequiz->completionvalidresult = 1;
         $this->setUser($this->scenario->userid);
         $first = $this->scenario->request(null);
         $second = $this->scenario->request(true);
@@ -73,7 +81,9 @@ final class cancel_expired_attempts_race_test extends advanced_testcase {
     }
 
     /**
-     * Where the attempt and its CAT attempt stand.
+     * Where the attempt and its CAT attempt stand - with the grade and the completion of the person (re-audit
+     * 02.12.2026): the grade rows of the activity's grade item with a grade, the final grade, the stored completion
+     * state of the activity.
      *
      * @param int $attemptid
      * @return array
@@ -82,7 +92,21 @@ final class cancel_expired_attempts_race_test extends advanced_testcase {
         global $DB;
         $host = $DB->get_record('adaptivequiz_attempt', ['id' => $attemptid]);
         $cat = $DB->get_record('local_catquiz_attempts', ['attemptid' => $attemptid]);
+        $item = $DB->get_record('grade_items', ['itemtype' => 'mod', 'itemmodule' => 'adaptivequiz',
+            'iteminstance' => $this->scenario->adaptivequiz->id, 'itemnumber' => 0]);
+        $grades = $item ? $DB->get_records_select(
+            'grade_grades',
+            'itemid = ? AND userid = ? AND finalgrade IS NOT NULL',
+            [$item->id, $this->scenario->userid]
+        ) : [];
+        $completion = $DB->get_field('course_modules_completion', 'completionstate', [
+            'coursemoduleid' => $this->scenario->adaptivequiz->cm->id, 'userid' => $this->scenario->userid,
+        ]);
         return [
+            'resultvalid' => $host ? (int) ($host->resultvalid ?? 0) : null,
+            'graded' => count($grades),
+            'grade' => $grades ? (float) reset($grades)->finalgrade : null,
+            'completion' => $completion === false ? null : (int) $completion,
             'attempts' => $DB->count_records('adaptivequiz_attempt', ['userid' => $this->scenario->userid]),
             'state' => $host ? $host->attemptstate : null,
             'stopcode' => $host ? ($host->stopcode ?? null) : null,
@@ -190,8 +214,16 @@ final class cancel_expired_attempts_race_test extends advanced_testcase {
         $this->assertNotSame(status::to_int(status::CLOSED_BY_TIMELIMIT), $ended['catstatus']);
         $this->assertTrue($ended['finalised']);
         $this->assertSame(1, $ended['attempts']);
+        // The grade of the host is the result of a valid attempt (adaptivequiz_get_user_grades()): one grade with a valid
+        // result, none without.
+        $this->assertSame($ended['resultvalid'] === 1 ? 1 : 0, $ended['graded'], 'Graded: ' . json_encode($ended));
+        $this->assertSame(
+            $ended['resultvalid'] === 1 ? COMPLETION_COMPLETE : COMPLETION_INCOMPLETE,
+            (int) $ended['completion'],
+            'Completion by a valid result: ' . json_encode($ended)
+        );
         $this->assertSame('ended', self::decide($row), 'A later run of the task changed the attempt.');
-        $this->assertSame($ended, $this->ended((int) $row->id));
+        $this->assertSame($ended, $this->ended((int) $row->id), 'Grade and completion changed on a later run.');
     }
 
     /**
@@ -228,6 +260,12 @@ final class cancel_expired_attempts_race_test extends advanced_testcase {
         $this->assertSame(status::to_int(status::CLOSED_BY_TIMELIMIT), $ended['catstatus']);
         $this->assertTrue($ended['finalised']);
         $this->assertSame($before['slots'], $ended['slots'], 'The resumed request wrote to the closed attempt.');
+        // A technical end: no valid result, no completion by it; graded at most once, and a later run changes nothing.
+        $this->assertSame(0, $ended['resultvalid'], 'The time limit made a valid result: ' . json_encode($ended));
+        $this->assertNotSame(COMPLETION_COMPLETE, $ended['completion'], json_encode($ended));
+        $this->assertSame(0, $ended['graded'], 'A technical end was graded: ' . json_encode($ended));
+        $this->assertSame('ended', self::decide($row), 'A later run of the task changed the attempt.');
+        $this->assertSame($ended, $this->ended((int) $row->id), 'Grade and completion changed on a later run.');
         $this->assertContains(
             $answers[1]['ok']['result'],
             ['finished', 'error:attemptlost', 'error:errorprocessingresponses'],
