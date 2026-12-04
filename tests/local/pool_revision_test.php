@@ -389,6 +389,42 @@ final class pool_revision_test extends advanced_testcase {
     }
 
     /**
+     * Issue #180 AK2 (re-audit 02.12.2026, partial write): a store that takes only part of the tokens of a change
+     * leaves the change standing on the part it took. The whole change is written again by the task under the lock;
+     * until then the pools of the key not taken can be read under the old revision - counted, never silent. Boundary
+     * test: write() counts a write as taken only when every token was (a check of "some taken" fails here).
+     */
+    public function test_a_change_the_store_takes_only_in_part_is_written_again(): void {
+        $this->resetAfterTest();
+        pool_revision::cache()->purge();
+        pool_revision::$bumpstats = array_fill_keys(['locked', 'relocked', 'unlocked', 'deferred', 'createfailed'], 0);
+        pool_revision::of(5, 7);
+        pool_revision::of(5, 8);
+        $before = pool_revision::cache()->get_many(['cr5_7', 'cr5_8']);
+
+        pool_revision::$writer = function (array $tokens): int {
+            $first = array_key_first($tokens);
+            pool_revision::cache()->set($first, $tokens[$first]);
+            return 1;
+        };
+        try {
+            pool_revision::params_changed(5, [7, 8]);
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->assertDebuggingCalled();
+        $after = pool_revision::cache()->get_many(['cr5_7', 'cr5_8']);
+        $this->assertNotSame($before['cr5_7'], $after['cr5_7'], 'The part taken.');
+        $this->assertSame($before['cr5_8'], $after['cr5_8'], 'The part not taken.');
+        $this->assertSame(1, pool_revision::$bumpstats['deferred']);
+
+        $this->runAdhocTasks(\local_catquiz\task\pool_revision_rebump::class);
+        $done = pool_revision::cache()->get_many(['cr5_7', 'cr5_8']);
+        $this->assertNotSame($before['cr5_8'], $done['cr5_8'], 'The part not taken was lost.');
+        $this->assertNotSame($after['cr5_7'], $done['cr5_7'], 'The whole change is written again.');
+    }
+
+    /**
      * Each kind of change rebuilds exactly the pools it touches (AK4).
      */
     public function test_a_change_rebuilds_only_the_pools_it_touches(): void {
