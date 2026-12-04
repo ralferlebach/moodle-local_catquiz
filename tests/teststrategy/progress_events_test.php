@@ -541,6 +541,57 @@ final class progress_events_test extends advanced_testcase {
     }
 
     /**
+     * #177 AK3/DoD2 (Nacharbeitsauftrag 03.12.2026): a crash after the commit of a save, before the session cache is
+     * written. The next request finds the cache one answer behind the stored state: it reads the stored state, goes on
+     * from it, and no answer is lost or counted twice - exact rowset of the events, also read cold. The stale cache never
+     * writes.
+     */
+    public function test_a_crash_after_the_commit_loses_no_answer_and_counts_none_twice(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->attempt(3);
+        $progress = $this->load();
+        $this->answer($progress, 1, true);
+        $cache = \cache::make('local_catquiz', 'adaptivequizattempt');
+        $key = 'progress_cat_' . $this->catattemptid;
+        $behind = $cache->get($key);
+        $this->assertNotFalse($behind, 'The session cache holds the working state.');
+
+        // Question 2: stored and committed; the process dies before its session cache is written.
+        $this->answer($progress, 2, false);
+        $cache->set($key, $behind);
+        \cache::make('local_catquiz', 'progresscurrent')->purge();
+
+        // The next request.
+        $progress = $this->load();
+        $this->assertSame(2, $progress->get_num_answered_questions(), 'The committed answer is not lost.');
+        $this->answer($progress, 3, true);
+
+        $answers = fn() => array_map(
+            fn($e) => [(int) $e->itemid, (int) $e->slot, (float) $e->fraction],
+            array_values(array_filter($this->events(), fn($e) => $e->eventtype === progress::EVENT_ANSWER))
+        );
+        $expected = [
+            [$this->questions[1], 1, 1.0],
+            [$this->questions[2], 2, 0.0],
+            [$this->questions[3], 3, 1.0],
+        ];
+        $this->assertSame($expected, $answers());
+        $seqs = array_map(fn($e) => (int) $e->seq, $this->events());
+        $this->assertSame(range(1, count($seqs)), $seqs, 'No gap, no place taken twice.');
+        $this->assertSame(
+            count($seqs),
+            (int) $DB->get_field('local_catquiz_progress', 'lastseq', ['attemptid' => $this->catattemptid])
+        );
+        $this->assertCount(3, array_filter($this->events(), fn($e) => $e->eventtype === progress::EVENT_SHOWN));
+
+        // Read cold: the same three answers, each once.
+        $this->forget();
+        $this->assertSame(3, $this->load()->get_num_answered_questions());
+        $this->assertSame($expected, $answers());
+    }
+
+    /**
      * Contract (DoD2, decision 8 of 21.11.2026): a question given up is stored as a gave-up event of its response. A
      * question answered before and given up when it is handed out again (a reload, a technical duplicate of the host)
      * is logged as a later event - the first processed answer counts, also after reading head and events again.
@@ -893,6 +944,54 @@ final class progress_events_test extends advanced_testcase {
             [...progress_steps_maintenance::ERRORS, progress_steps_maintenance::PARAMS_GONE],
             []
         )], progress_steps_maintenance::check([$this->catattemptid]));
+    }
+
+    /**
+     * #177 AK5/DoD5 (Nacharbeitsauftrag 03.12.2026): a running attempt of the format before in two requests (two tabs)
+     * while it is converted. The first answer converts it; the second request, still holding the format before, must not
+     * write its older working state over the converted one - neither delete the events nor drop the answer of the
+     * first. It is refused like any stale working state, and the attempt goes on from the stored state.
+     */
+    public function test_a_second_request_of_the_format_before_does_not_undo_the_conversion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->attempt(5);
+        $progress = $this->load();
+        for ($i = 1; $i <= 3; $i++) {
+            $this->answer($progress, $i, $i !== 2);
+        }
+        // As the code before #177 stored it.
+        $DB->set_field('local_catquiz_progress', 'json', json_encode($progress), ['attemptid' => $this->catattemptid]);
+        $DB->set_field('local_catquiz_progress', 'lastseq', 0, ['attemptid' => $this->catattemptid]);
+        $DB->delete_records('local_catquiz_progress_steps', ['catattemptid' => $this->catattemptid]);
+        $this->forget();
+
+        // Both requests read the format before.
+        $first = $this->load();
+        $this->forget();
+        $second = $this->load();
+        $this->forget();
+
+        // The first converts it with its answer.
+        $this->answer($first, 4, true);
+        $converted = $this->events();
+        $this->assertSame(4, count(array_filter($converted, fn($e) => $e->eventtype === progress::EVENT_ANSWER)));
+
+        // The second saves what it did meanwhile: refused, nothing changed.
+        $second->add_playedquestion($this->question(5));
+        try {
+            $second->save();
+            $this->fail('The working state of the format before was written over the converted one.');
+        } catch (progress_conflict_exception $e) {
+            $this->assertInstanceOf(progress_conflict_exception::class, $e);
+        }
+        $this->assertEquals($converted, $this->events());
+        $head = json_decode((string) $DB->get_field('local_catquiz_progress', 'json', ['attemptid' => $this->catattemptid]));
+        $this->assertSame(progress::FORMAT_STEPS, $head->progressformat);
+
+        // The attempt goes on from the stored state.
+        $this->forget();
+        $this->assertSame(4, $this->load()->get_num_answered_questions());
     }
 
     /**

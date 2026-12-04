@@ -225,3 +225,79 @@ Rohdaten: `race45`, `race45-drop`, `race45-10s`.
 
 **Nicht geprüft:** Redis und APCu stehen in dieser Umgebung nicht zur Verfügung. §4.1 ist für sie eine statische
 Bewertung, keine geprüfte Kompatibilität.
+
+## 6. Nachtrag 03.12.2026: AK1 und DoD3 (Nacharbeitsauftrag 03.12., CI-Nachtrag)
+
+### 6.1 AK1 – Konsistenz, Fehltreffer, Warnungen: alle Anwendungs-Caches
+
+Geprüft: alle 15 Definitionen aus `db/caches.php` und jede Stelle, die in ihnen löscht oder leert, beide Linien
+(Stand 03.12.).
+
+| Definition | Modus | geleert durch | Löschen durch das Plugin | Leser bei Fehltreffer |
+|---|---|---|---|---|
+| `runtimepool` | Anwendung, TTL 600 | nur „Alle Caches leeren“, Upgrade | nie; ersetzte Pools werden markiert (§5) | baut unter der Sperre den Pool von jetzt (#180) |
+| `runtimepoolrevision` | Anwendung | Ereignisse Skalen/Items/Parameter | nie | legt fehlende Token einmal unter der Sperre an (#180) |
+| `catscales` | Anwendung | Ereignis `changesincatscales` | nie (28.11.) | `dataapi::get_all_catscales()`: `!$x` → DB; `catscale::return_catscale_object()`: `if ($x = get())` sonst DB; Hierarchie nur mit passendem Fingerabdruck |
+| `catcontexts` | Anwendung | `changesincatcontexts` | nie | `if ($x)` sonst DB |
+| `catquiz_item_params` | Anwendung | Skalen/Items/Parameter | nie | `if ($x = get())` sonst DB, leere Liste ohne Treffer |
+| `teststrategies` | Anwendung | `changesinteststrategies` | nie | `if ($x = get())` sonst neu bestimmt |
+| `cattest_active_scales`, `catscales_num_items` | Anwendung | Skalen/Einstellungen/Items | nie | `if ($x = get())` sonst neu berechnet |
+| `testitemstable`, `studentstatstable`, `testenvironments`, `eventlogtable`, `quizattempts` | Anwendung | jeweiliges Ereignis | nie | Tabellen-Cache von `local_wunderbyte_table`: Fehltreffer → Abfrage |
+| `adaptivequizattempt` | Sitzung | `changesinadaptivequizattempt`; Einzellöschungen | ja (Progress, Feedback, Statistik) | nur der eigene Request liest (§1) |
+| `progresscurrent` | Request | – | ja | nur der eigene Request |
+
+Ergebnis:
+
+- **Kein Leser nimmt `false` als Daten.** Jeder Fehltreffer führt zur Datenbank oder zum Neubau unter der Sperre.
+  Falsche Kontext- oder Pooldaten durch einen Fehltreffer gibt es nicht.
+- **Das Plugin löscht in keinem Anwendungs-Cache mehr einen Schlüssel, den ein anderer Prozess liest.**
+  - Hierarchie: seit 28.11.
+  - Pools: seit 02.12. markiert statt gelöscht.
+  - Revisionen: seit 30.11. nur noch angelegt oder überschrieben.
+- **Übrig ist allein der Purge des Kerns** (`purge_by_event`, „Alle Caches leeren“) unter einem gleichzeitigen Leser:
+  - Auf 5.x ein Fehltreffer (`@fopen()`).
+  - Auf 4.5 mit Datei-Store eine mögliche PHP-Warnung aus `cachestore_file::get()`.
+  - Im Plugin nicht zu beheben, ohne die Invalidierung aufzugeben. Eine Änderung am Kern ist nicht beauftragt.
+- **Unterstützte Konfiguration für 4.5 mit Datei-Store:** die Store-Instanz der Anwendungs-Caches von `local_catquiz`
+  mit `asyncpurge`. Das sind alle Definitionen der Tabelle mit Modus „Anwendung“, nicht nur die beiden Pool-Caches aus
+  §5.3. Ein Purge legt dann ein neues Verzeichnis an und löscht keine Datei unter einem Leser.
+- Gemessener Nachweis dieser Konfiguration: §5.5 (`asyncpurge`, Definitions-Purge 10/s, 0 falsche/leere Pools,
+  0 Warnungen).
+- Redis ist atomar (§4.1). Andere Stores sind nicht im vereinbarten Supportumfang geprüft.
+
+### 6.2 AK2 von #180 berührt #179: Fehler des Stores beim Schreiben der Revisionen
+
+Seit 03.12. gilt ein Store, der beim Schreiben der Revisions-Token mit einer Ausnahme scheitert, als „nicht genommen“
+(`pool_revision::write()`):
+
+- Eine Änderung wird vom Task nachgeschrieben.
+- Ein Anlegen baut unter eigenen Token weiter.
+- Der Task scheitert und läuft erneut.
+
+Vorher erreichte die Ausnahme den Aufrufer der Datenänderung, und die Änderung wurde nicht nachgeschrieben. Test:
+`pool_revision_test::test_a_store_failing_with_an_error_loses_no_change`.
+
+### 6.3 DoD3 – Budget für Abfragen, Cache und Speicher; Kontext- und IRT-Invarianten, vorher/nachher
+
+Zugeordnet aus vorhandenen Messungen, nicht neu erhoben (Nacharbeitsauftrag: Messdaten von #180 und Goldens
+wiederverwenden).
+
+| Größe | vorher | nachher | Quelle |
+|---|---|---|---|
+| Pool-Ladungen je Welle, 30 Prozesse, Pool 2.500 (kalt, TTL 1, TTL 2) | 30 / 30 / 30 | 1 / 1 / 1 | Matrix 6.1 B (MariaDB), PG-Wellen 02.12. |
+| Latenz der Welle p50 / p95 ms (kalt) | 1.357 / 1.456 | 361 / 650 | Matrix 6.1 B |
+| Abfragen / DML je warmem Schritt (Pool 2.500) | – | 46 / 8, konstant bis 2.500 Antworten | Matrix 6.1 C1 |
+| Schritt p50 / p95 ms, 1 Worker warm bzw. 12 Worker (A/B gegen das Tripel vor Single-Flight) | 282–314 / 375–436 bzw. 2.211–2.239 / 3.034–3.221 | 293–300 / 362–387 bzw. 2.153–2.161 / 2.880–3.020 | Matrix 6.1 A/B |
+| Pool-SQL, Pool 5.000, mit Historie (136.889 `question_attempts`) | 197–252 ms, 5.000 Zeilen, 4,35 MB | unverändert (SQL nicht geändert) | Matrix 6.1 D |
+| Cache-Budget je Scope | unbegrenzt viele ersetzte Pools bis TTL (vor 30.11.) | (1 + 8) × größter Pool + Datensatz; 420 Items ≈ 3,3 MB; Marke statt Pool wenige Byte | §4.2, `test_a_scope_keeps_its_budget_in_bytes` |
+| Peak-Speicher je Schritt (1 Worker) | – | 75 MB (25) … 195 MB (2.500 Antworten), wächst mit dem Progress (#177), nicht mit dem Pool | Matrix 6.1 C1 |
+| Warm / kalt / Invalidierung | – | Leser gegen Purge und Änderung, 4.5 und 5.1: 0 falsche/leere Pools | §4.4, §5.5 |
+| Kontext-Isolation | – | `context_item_pool_test` 20/20, `pool_single_flight_test` (kein Personenbezug im geteilten Pool) | CI beider Linien |
+| IRT/Auswahl | – | Auswahl-Goldens 60/60, `population_effect` 14/14, Strategie-Goldens; numerischer Kern unverändert | CI beider Linien |
+
+Produktivdaten wurden nicht verändert: Alle Messungen liefen auf isolierten Sites (`pw45`, Entwicklungssites).
+
+Nicht belegt bleiben:
+
+- getrennte Abfragezahlen „vorher“ je Schritt auf MariaDB, denn A/B misst Zeiten, nicht Abfragen;
+- Shared Stores außer Datei und Redis (statisch).

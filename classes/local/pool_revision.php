@@ -80,12 +80,16 @@ final class pool_revision {
 
     /**
      * Counters (issue #180): bump() - tokens written under the lock, written late under it, written without it, a
-     * change written again later by a task (deferred); create_missing() - tokens the store did not take (createfailed).
+     * change written again later by a task (deferred); create_missing() - tokens the store did not take (createfailed);
+     * write() - writes the store failed with an error (storeerror).
      * @var array
      */
     public static array $bumpstats = [
-        'locked' => 0, 'relocked' => 0, 'unlocked' => 0, 'deferred' => 0, 'createfailed' => 0,
+        'locked' => 0, 'relocked' => 0, 'unlocked' => 0, 'deferred' => 0, 'createfailed' => 0, 'storeerror' => 0,
     ];
+
+    /** @var string The error of the last write the store failed (issue #180 AK2), '' when there was none. */
+    private static string $storeerror = '';
 
     /**
      * The revision of the pools of a scale in a CAT context.
@@ -341,7 +345,7 @@ final class pool_revision {
                 $lock->release();
             }
             if (!$written) {
-                self::defer(array_keys($tokens), 'the store did not take the tokens');
+                self::defer(array_keys($tokens), self::not_taken());
             }
             return;
         }
@@ -360,7 +364,7 @@ final class pool_revision {
                 $lock->release();
             }
             if (!$written) {
-                self::defer(array_keys($tokens), 'the store did not take the tokens');
+                self::defer(array_keys($tokens), self::not_taken());
             }
             return;
         }
@@ -423,12 +427,34 @@ final class pool_revision {
     /**
      * Writes tokens to the store and says whether it took all of them.
      *
+     * A store that fails with an error (a shared store not reachable) counts as not taking them (issue #180 AK2, re-audit
+     * 03.12.2026): before, the error left bump() before defer(), and the change was not written again - the caller of
+     * the data change got the error of the cache. Now each path handles it as a store not taking the tokens: a change
+     * is written again by the task, a creation builds under its own tokens (a load too many), the task fails and runs
+     * again. The error is counted and named in the message of the deferral.
+     *
      * @param array $tokens key => token
      * @return bool
      */
     private static function write(array $tokens): bool {
-        $written = self::$writer !== null ? (self::$writer)($tokens) : self::cache()->set_many($tokens);
+        self::$storeerror = '';
+        try {
+            $written = self::$writer !== null ? (self::$writer)($tokens) : self::cache()->set_many($tokens);
+        } catch (\Throwable $e) {
+            self::$bumpstats['storeerror'] = (self::$bumpstats['storeerror'] ?? 0) + 1;
+            self::$storeerror = get_class($e) . ': ' . $e->getMessage();
+            return false;
+        }
         return (int) $written === count($tokens);
+    }
+
+    /**
+     * Why the store did not take the tokens of the last write.
+     *
+     * @return string
+     */
+    private static function not_taken(): string {
+        return 'the store did not take the tokens' . (self::$storeerror !== '' ? ' (' . self::$storeerror . ')' : '');
     }
 
     /**

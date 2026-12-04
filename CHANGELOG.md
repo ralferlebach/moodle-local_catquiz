@@ -1,5 +1,27 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120401, 04.12.2026; Nacharbeitsauftrag vom 03.12.2026, CI-Nachtrag)
+
+- **#180 AK2:** Ein Store, der beim Schreiben der Revisions-Tokens mit einer Ausnahme scheitert (geteilter Store nicht
+  erreichbar), gilt als „nicht genommen“: Eine Änderung schreibt die Task nach, ein Anlegen baut unter eigenen Tokens,
+  die Task scheitert und läuft erneut. Vorher erreichte die Ausnahme den Aufrufer der Datenänderung, und die Änderung
+  wurde nicht nachgeschrieben. Zähler `storeerror`, Fehler in der Meldung. Test
+  `pool_revision_test::test_a_store_failing_with_an_error_loses_no_change`.
+- **#179 AK1/DoD3:** `doc/issue-179-cache-wettlauf.md` §6 – Vertrag über alle Anwendungs-Caches (kein Leser nimmt einen
+  Fehltreffer als Daten; das Plugin löscht in keinem Anwendungs-Cache unter Lesern; unterstützte 4.5-Konfiguration
+  `asyncpurge` für alle Anwendungs-Caches des Plugins) und Budget vorher/nachher aus vorhandenen Messungen.
+- **CI main:** statische Prüfungen auf dem Checkout statt auf dem installierten Baum mit den Hub-Plugins.
+- **#177 AK5/DoD5:** Zwei Requests desselben Altversuchs (zwei Tabs) während der Konversion: Der zweite schrieb seinen
+  älteren Stand im Altformat über den eben konvertierten, löschte dessen Ereignisse und verlor die Antwort des ersten.
+  Die Konfliktprüfung in `progress::save()` gilt jetzt für beide Formate. Tests
+  `test_a_second_request_of_the_format_before_does_not_undo_the_conversion` (vorher rot) und
+  `test_a_crash_after_the_commit_loses_no_answer_and_counts_none_twice` (AK3/DoD2).
+- **#177 AK10/DoD4, #168 AK4/DoD2:** Frage-Modal/Review je Slot, Debug-Export und PDF, Datenschutz-Export und Rechte
+  einer fremden Person vor und nach dem echten Cleanup (`historical_feedback_cleanup_test`). Befunde behoben: Der
+  Vergleich mit dem Testdurchschnitt nannte nach einer Umbenennung den alten Skalennamen (fertiger Text in den
+  Ergebnisdaten; jetzt `comparisonparams` ohne Namen, Text beim Anzeigen; ältere Versuche behalten ihren Text). Das
+  Frage-Modal las `catquiz_showquestion` und die Gruppe der Rückmeldeoptionen ohne Prüfung (PHP-Warnungen).
+
 ## 1.3.2 (2026120301, 03.12.2026; Re-Audit vom 02.12.2026)
 
 Ein gemeinsamer Abnahmesatz mit `mod_adaptivequiz` 2026120301 und `adaptivequizcatmodel_catquiz` 2026120301. Der

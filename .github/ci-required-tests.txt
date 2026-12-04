@@ -8,7 +8,7 @@ parallel_attempts_test               # #146, #168
 peer_comparison_lifecycle_test       # #166
 feedbackgenerator_progress_test      # #168
 feedback_scope_test                  # #168 AK2 (decision 19.11.2026)
-historical_feedback_cleanup_test     # #159, #168
+historical_feedback_cleanup_test >=18 # #159, #168; #177 AK10/DoD4 views after the cleanup (03.12.2026)
 progress_compact_json_test           # #143, #168
 cold_warm_selection_test             # #169, #170, #162, #172 golden sequences
 catscale_hierarchy_index_test        # #169; CI 27.11.: the index is kept on a rebuild and follows the list (#179)
@@ -31,7 +31,7 @@ chart_input_test                     # #150
 ability_histogram_test               # #150
 learning_progress_chart_test         # #160
 finalisation_enrolment_test          # host #23 AK4 (a technical end with a valid result enrols)
-progress_events_test                 # #177 head and events, identities of the usage, later answers
+progress_events_test          >=21   # #177 head and events, identities of the usage, later answers; two-tab conversion, crash after commit
 progress_integrity_test              # #96, #177 a foreign row is not written over
 cancel_expired_attempts_policy_test  # #178 policy of the lab, default of the site, lock of a request, an end kept
 cancel_expired_attempts_test         # #178 effective expiry policy (0/empty/none/seconds/units/24 h/pause)
@@ -68,6 +68,7 @@ testenvironment_num_items_test       # #157 items of the context of the test
 resultset_keying_test::test_new_responses_count_each_step_once  # #157 each answer step once
 pool_revision_test::test_a_faulty_record_of_the_revisions_breaks_nothing  # #179 faults of the metadata
 pool_revision_test::test_a_scope_keeps_its_budget_in_bytes  # #179 budget of a scope in bytes
+pool_revision_test::test_a_store_failing_with_an_error_loses_no_change  # #180 AK2 store error while writing the revisions
 standard_error_trace_test            # #163 DoD3 golden of the standard error per step, history path
 global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON
 catquiz_ready_for_attempt_test::test_an_item_in_another_context_is_not_enough  # #157 readiness in the context of the scale

@@ -3015,7 +3015,7 @@ class catquiz {
                     true
                 );
                 $keep = array_merge(
-                    ['enrolmentmessage'],
+                    ['enrolmentmessage', \local_catquiz\teststrategy\feedbackgenerator\comparetotestaverage::TEXT_KEY],
                     \local_catquiz\teststrategy\feedbackgenerator\comparetotestaverage::PEER_KEYS
                 );
                 $kept = false;

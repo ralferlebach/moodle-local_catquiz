@@ -161,7 +161,9 @@ class render_question_with_response extends external_api {
         $data = (object)['componentid' => $instanceid, 'component' => 'mod_adaptivequiz'];
         $testenvironment = new testenvironment($data);
         $testsettings = $testenvironment->return_settings();
-        if (!$testsettings->catquiz_showquestion) {
+        // A test whose settings never named the option (stored before it existed) does not show questions - without a
+        // warning for the missing property (Nacharbeitsauftrag 03.12.2026).
+        if (empty($testsettings->catquiz_showquestion)) {
             return ['body' => get_string('questionfeedbackdisabled', 'local_catquiz')];
         }
 
@@ -195,13 +197,15 @@ class render_question_with_response extends external_api {
         // question engine needs the attempt page around it and would be a dead control in the modal.
         $displayoptions->flags = question_display_options::HIDDEN;
         // Show an indicator if the given response was correct or wrong.
-        $showresponse = boolval($testsettings->catquiz_questionfeedbacksettings->catquiz_showquestionresponse)
+        // Settings stored without the group (before it existed): nothing of it is shown, without a warning.
+        $group = $testsettings->catquiz_questionfeedbacksettings ?? null;
+        $showresponse = !empty($group->catquiz_showquestionresponse)
             ? question_display_options::VISIBLE
             : question_display_options::HIDDEN;
-        $showrightanswer = boolval($testsettings->catquiz_questionfeedbacksettings->catquiz_showquestioncorrectresponse)
+        $showrightanswer = !empty($group->catquiz_showquestioncorrectresponse)
             ? question_display_options::VISIBLE
             : question_display_options::HIDDEN;
-        $showfeedback = boolval($testsettings->catquiz_questionfeedbacksettings->catquiz_showquestionfeedback)
+        $showfeedback = !empty($group->catquiz_showquestionfeedback)
             ? question_display_options::VISIBLE
             : question_display_options::HIDDEN;
         $displayoptions->correctness = $showresponse;
