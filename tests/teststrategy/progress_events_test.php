@@ -33,9 +33,9 @@ use local_catquiz\local\attempt\progress_steps_maintenance;
  * @package    local_catquiz
  * @copyright  2026 onwards Ralf Erlebach
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \local_catquiz\teststrategy\progress
- * @covers     \local_catquiz\local\attempt\progress_steps_maintenance
  */
+#[\PHPUnit\Framework\Attributes\CoversClass(\local_catquiz\teststrategy\progress::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(\local_catquiz\local\attempt\progress_steps_maintenance::class)]
 final class progress_events_test extends advanced_testcase {
     /** @var int The attempt of the activity. */
     private int $adaptiveattemptid;

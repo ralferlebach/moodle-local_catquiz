@@ -1,5 +1,20 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120402, 04.12.2026; Nacharbeitsauftrag vom 04.12.2026)
+
+- **#180 AK2, Teilschreiben:** neuer Grenztest
+  `pool_revision_test::test_a_change_the_store_takes_only_in_part_is_written_again`. Nimmt der Store nur einen Teil
+  der Tokens einer Änderung, schreibt die Task die ganze Änderung unter der Sperre nach. Bis dahin sind nur die Pools
+  des nicht genommenen Schlüssels unter der alten Revision lesbar, gezählt und gemeldet. Die Gegenprobe mit einer
+  Prüfung „etwas genommen“ statt „alles genommen“ in `write()` ist rot. Aufgenommen in `.github/ci-required-tests.txt`.
+  Am Laufzeitcode ändert sich nichts.
+- **CI-Partner-Pins** (`.github/ci-partner-versions.txt`) auf die Versionen dieser Auslieferung: mod_adaptivequiz 2026120402, adaptivequizcatmodel_catquiz 2026120401. Vorher standen
+  sie auf dem Stand vom 03.12.
+- **PHPUnit-Deprecation zugeordnet und behoben:** Die eine Deprecation je 5.1-Lauf (Schluss-Suiten 04.12., PostgreSQL
+  und MariaDB) lautete „Metadata found in doc-comment for class local_catquiz\teststrategy\progress_events_test“.
+  `@covers` im Doc-Kommentar ist durch `#[CoversClass]` ersetzt; der Lauf mit `--display-phpunit-deprecations` meldet
+  keine mehr. Nur Testcode; die 1.2-Linie (PHPUnit 9.6) ist nicht betroffen.
+
 ## 1.3.2 (2026120401, 04.12.2026; Nacharbeitsauftrag vom 03.12.2026, CI-Nachtrag)
 
 - **#180 AK2:** Ein Store, der beim Schreiben der Revisions-Tokens mit einer Ausnahme scheitert (geteilter Store nicht
