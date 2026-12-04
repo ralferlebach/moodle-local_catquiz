@@ -118,6 +118,8 @@ Die Anzeige holt sie gebündelt:
 - gegebene Antwort: aus der QUBA (`slot_map_of_usage` liest `qa.responsesummary`).
 
 Umbenannte Skalen erscheinen deshalb mit dem neuen Namen; Zahlen, SE, Noten und Referenzgruppen bleiben gespeichert.
+Das gilt seit 03.12.2026 auch für den Vergleich mit dem Testdurchschnitt: Seine Zahlen liegen ohne Namen in
+`comparisonparams`, der Text entsteht beim Anzeigen. Versuche, die vorher endeten, behalten ihren gespeicherten Text.
 Das ist eine fachliche Änderung gegenüber früher, wo der Name zum Spielzeitpunkt im Verlauf eingefroren war. Ältere
 Zeilen, die noch Namen tragen, zeigen diese weiter.
 
@@ -209,6 +211,10 @@ solcher Lauf bräuchte eine künstliche Fehlerinjektion.
   2. alle Ereignisse einfügen;
   3. den Kopf im Format 3 schreiben.
 - Alles geschieht in einer Transaktion. Nach einem Absturz bleibt das alte Format stehen, es gibt kein Teilformat.
+- Zwei Requests desselben Altversuchs (zwei Tabs): Der erste konvertiert mit seiner Antwort. Der zweite hält noch
+  das alte Format; sein Speichern wird abgewiesen wie jeder veraltete Stand (`progress_conflict_exception`), statt die
+  Ereignisse zu löschen und die Antwort des ersten zu verlieren (03.12.2026; Test
+  `progress_events_test::test_a_second_request_of_the_format_before_does_not_undo_the_conversion`).
 
 ### Rückweg
 

@@ -336,6 +336,59 @@ final class pool_revision_test extends advanced_testcase {
     }
 
     /**
+     * Issue #180 AK2 (re-audit 03.12.2026): a store that fails with an error - a shared store not reachable - loses no
+     * change and breaks no data change: the change is written again by the task, a creation builds under its own
+     * tokens, the task itself fails and runs again. RED before: the error left bump() before the deferral and reached
+     * the caller of the data change.
+     */
+    public function test_a_store_failing_with_an_error_loses_no_change(): void {
+        $this->resetAfterTest();
+        pool_revision::cache()->purge();
+        pool_revision::$bumpstats = array_fill_keys(['locked', 'relocked', 'unlocked', 'deferred', 'createfailed'], 0);
+        $before = pool_revision::of(5, 7);
+        $failing = function (array $tokens): int {
+            throw new \RuntimeException('store not reachable');
+        };
+
+        // A change: no error for its caller, written again by the task once the store is back.
+        pool_revision::$writer = $failing;
+        try {
+            pool_revision::scale_changed(7);
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->assertDebuggingCalled(
+            'local_catquiz: pool revisions written again later (issue #180), the store did not take the tokens '
+            . '(RuntimeException: store not reachable): r7'
+        );
+        $this->assertSame(1, pool_revision::$bumpstats['deferred']);
+        $this->assertSame(1, pool_revision::$bumpstats['storeerror']);
+        $this->assertSame($before, pool_revision::of(5, 7), 'Nothing stuck yet.');
+
+        // The task while the store still fails: it fails, Moodle runs it again.
+        pool_revision::$writer = $failing;
+        try {
+            $this->assertFalse(pool_revision::bump_again(['r7'], 1));
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->runAdhocTasks(\local_catquiz\task\pool_revision_rebump::class);
+        $this->assertNotSame($before, pool_revision::of(5, 7), 'The change was lost to the failing store.');
+
+        // A creation: the request has its tokens, nothing fails, it is counted.
+        pool_revision::cache()->purge();
+        pool_revision::$writer = $failing;
+        try {
+            $revision = pool_revision::of(5, 7);
+        } finally {
+            pool_revision::$writer = null;
+        }
+        $this->assertSame(4, count(explode('.', $revision)));
+        $this->assertSame(1, pool_revision::$bumpstats['createfailed']);
+        $this->assertSame(3, pool_revision::$bumpstats['storeerror']);
+    }
+
+    /**
      * Each kind of change rebuilds exactly the pools it touches (AK4).
      */
     public function test_a_change_rebuilds_only_the_pools_it_touches(): void {

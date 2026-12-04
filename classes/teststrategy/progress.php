@@ -1413,8 +1413,11 @@ class progress implements JsonSerializable {
         // The row of this attempt, as long as it is still ours (issue #96), and not ahead of this request (#177): checked
         // before anything is written. Under the lock of the item administration nobody writes in between; should
         // somebody, the place of the first event is taken already (unique index) and nothing of this save is stored.
+        // For a working state of the format before as well (Nacharbeitsauftrag 03.12.2026, #177 AK5/DoD5): it names no
+        // event (0); once another request converted the attempt, the stored head names its events, and a conversion from
+        // this older state would delete them and drop that request's answer.
         $stored = $this->refuse_a_foreign_row((int) $this->id);
-        if ($this->format === self::FORMAT_STEPS && $stored !== null && (int) $stored->lastseq !== $this->lastseq) {
+        if ($stored !== null && (int) $stored->lastseq !== $this->lastseq) {
             cache::make('local_catquiz', 'adaptivequizattempt')
                 ->delete(self::get_cache_key($this->catattemptid, (int) $this->attemptid, (string) $this->component));
             throw new progress_conflict_exception((int) $this->catattemptid, $this->lastseq, (int) $stored->lastseq);

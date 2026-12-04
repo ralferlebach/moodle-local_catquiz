@@ -80,6 +80,7 @@ class comparetotestaverage extends feedbackgenerator {
     public function get_studentfeedback(array $data): array {
         global $OUTPUT;
 
+        $data = $this->with_current_scale_name($data);
         $abilityprofilechart = $this->render_abilityprofile_chart(
             (array) $data,
             ['id' => $data['catscaleid']]
@@ -244,6 +245,56 @@ class comparetotestaverage extends feedbackgenerator {
     ];
 
     /**
+     * The numbers of the comparison text without the name of the scale (Nacharbeitsauftrag 03.12.2026, #177 D): stored
+     * with the peer fields by attempts ended from now on, so the text names the scale as it is called when it is shown.
+     * Not one of PEER_KEYS - an attempt stored before keeps its comparison and its text, and gets none computed anew.
+     */
+    public const TEXT_KEY = 'comparisonparams';
+
+    /**
+     * The comparison text from its stored numbers and the name of the scale.
+     *
+     * @param array $params ['enough' => bool, 'a' => the numbers of the string]
+     * @param string $scalename
+     * @return string
+     */
+    public static function comparison_text(array $params, string $scalename): string {
+        return get_string(
+            !empty($params['enough']) ? 'feedbackcomparetoaverage' : 'feedbackcomparetoaverage_nopeers',
+            'local_catquiz',
+            ['quotedscale' => $scalename] + (array) ($params['a'] ?? [])
+        );
+    }
+
+    /**
+     * The texts of the section that name the scale, with the name it has now (#177 D): the comparison text of an attempt
+     * that stored its numbers, the labels of the current ability. Texts stored before without their numbers stay as they
+     * were; a scale that no longer exists keeps the stored texts.
+     *
+     * @param array $data
+     * @return array
+     */
+    private function with_current_scale_name(array $data): array {
+        $scale = !empty($data['catscaleid']) ? catscale::return_catscale_object((int) $data['catscaleid']) : null;
+        if (empty($scale) || !isset($scale->name)) {
+            return $data;
+        }
+        $name = (string) $scale->name;
+        if (is_array($data[self::TEXT_KEY] ?? null)) {
+            $data['comparisontext'] = self::comparison_text($data[self::TEXT_KEY], $name);
+        }
+        foreach (['currentability', 'currentabilityfellowstudents'] as $key) {
+            if (array_key_exists($key, $data)) {
+                $data[$key] = get_string($key, 'local_catquiz', $name);
+            }
+        }
+        if (isset($data['personabilities_abilities'][$data['catscaleid']]['name'])) {
+            $data['personabilities_abilities'][$data['catscaleid']]['name'] = $name;
+        }
+        return $data;
+    }
+
+    /**
      * Loads the data of the comparison that do not depend on other people - with every answer.
      *
      * Issue #166: the peer comparison (get_peer_comparison_stats(), the text and the position of the average) left
@@ -364,24 +415,25 @@ class comparetotestaverage extends feedbackgenerator {
         if ($se == -1.0) {
             $se = INF;
         }
-        $text = get_string(
-            $hasenoughpeers ? 'feedbackcomparetoaverage' : 'feedbackcomparetoaverage_nopeers',
-            'local_catquiz',
-            [
+        // The numbers of the text, frozen with the attempt (issue #166); the name of the scale is not part of them - it is
+        // read when the text is shown (comparison_text(), #177 D: a renamed scale shows its new name).
+        $params = [
+            'enough' => $hasenoughpeers,
+            'a' => [
                 'betterthan' => $betterthan,
-                'quotedscale' => $catscale->name,
                 'ability_global' => feedback_helper::localize_float($abilityinrange),
                 'se_global' => feedback_helper::localize_float($se),
                 'average_ability' => feedback_helper::localize_float($testaverageinrange),
                 'scale_min' => feedback_helper::localize_float($abilityrange['minscalevalue']),
                 'scale_max' => feedback_helper::localize_float($abilityrange['maxscalevalue']),
-            ]
-        );
+            ],
+        ];
 
         return [
             'testaverageability' => sprintf('%.2f', $testaverageinrange),
             'testaverageposition' => $testaverageposition,
-            'comparisontext' => $text,
+            'comparisontext' => self::comparison_text($params, (string) $catscale->name),
+            self::TEXT_KEY => $params,
             'comparetotestaverage_has_worse' => (int) $stats->lowercount > 0,
             'comparetotestaverage_has_enough_peers' => $hasenoughpeers,
         ];

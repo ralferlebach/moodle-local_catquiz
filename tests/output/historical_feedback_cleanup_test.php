@@ -150,9 +150,10 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
      *
      * @param int $strategy
      * @param int $maximum Maximum number of questions; the long run reaches a reportable result.
+     * @param array $extra Further settings, name => value.
      * @return void
      */
-    private function settings(int $strategy, int $maximum): void {
+    private function settings(int $strategy, int $maximum, array $extra = []): void {
         $data = json_decode(file_get_contents(__DIR__ . '/../fixtures/testenvironment.json'));
         $data->catquiz_catscales = $this->rootid;
         $data->catscaleid = $this->rootid;
@@ -179,6 +180,9 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $data->catquiz_pp_min_inc = 0.05;
         $data->catquiz_includepilotquestions = false;
         $data->catquiz_pilotratio = 0;
+        foreach ($extra as $name => $value) {
+            $data->$name = $value;
+        }
         $data->json = json_encode($data);
         (new testenvironment($data))->save_or_update();
     }
@@ -902,5 +906,112 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $this->evidence('old history (#152), old progress (#177), no question usage', [
             'before' => $rowsbefore, 'after' => $rowsafter, 'page' => $this->digest($before), 'page_same' => $before === $after,
         ]);
+    }
+
+    /**
+     * #177 AK10/DoD4 and #168 AK4/DoD2 (Nacharbeitsauftrag 03.12.2026): the other views of a finished attempt before and
+     * after the real cleanup - the question of every slot as the "show question" modal and the review render it, the
+     * debug export and its PDF, the privacy export of the attempt, the rights of another person, and a scale renamed
+     * after the cleanup. Nothing is lost, nothing is made up: what was read from the progress is named as absent.
+     */
+    public function test_review_modal_exports_rights_and_a_renamed_scale_after_the_cleanup(): void {
+        global $DB, $PAGE, $OUTPUT;
+        // The rows of the run are kept with the attempt when they are stored at all; the modal shows the questions.
+        set_config('store_debug_info', 1, 'local_catquiz');
+        $this->settings(LOCAL_CATQUIZ_STRATEGY_CLASSIC, 50, ['catquiz_showquestion' => true]);
+        $attemptid = $this->play_and_finish();
+        $catattemptid = (int) catquiz::get_cat_attempt_id($attemptid, 'mod_adaptivequiz');
+        $other = $this->getDataGenerator()->create_and_enrol($this->course, 'student');
+        $quba = question_engine::load_questions_usage_by_activity(
+            (int) $DB->get_field('adaptivequiz_attempt', 'uniqueid', ['id' => $attemptid])
+        );
+        $export = new \ReflectionMethod(\local_catquiz\privacy\provider::class, 'attempt_export');
+
+        $views = function () use ($attemptid, $catattemptid, $quba, $export, $DB, &$PAGE, &$OUTPUT): array {
+            $this->purge_caches();
+            $modal = [];
+            foreach ($quba->get_slots() as $slot) {
+                $PAGE = new \moodle_page();
+                $OUTPUT = new \bootstrap_renderer();
+                $qa = (int) $quba->get_question_attempt($slot)->get_database_id();
+                $modal[$slot] = $this->text(
+                    \local_catquiz\external\render_question_with_response::execute($slot, $attemptid, $qa)['questionhtml']
+                );
+            }
+            $debug = \local_catquiz\local\attempt\attempt_debug_export::collect($attemptid);
+            $pdf = \local_catquiz\local\attempt\attempt_debug_export::pdf($debug, false);
+            $privacy = $export->invoke(null, $DB->get_record('local_catquiz_attempts', ['id' => $catattemptid]));
+            return ['modal' => $modal, 'debug' => $debug, 'pdf' => $pdf, 'privacy' => $privacy];
+        };
+        $denied = function () use ($attemptid, $quba, $other, &$PAGE, &$OUTPUT): array {
+            $this->setUser($other);
+            $out = [];
+            foreach (
+                ['page' => fn() => render_feedback_tab::execute($attemptid, render_feedback_tab::WHOLE_ATTEMPT, 'student'),
+                'modal' => fn() => \local_catquiz\external\render_question_with_response::execute(1, $attemptid, 0)] as $k => $f
+            ) {
+                $PAGE = new \moodle_page();
+                $OUTPUT = new \bootstrap_renderer();
+                try {
+                    $f();
+                    $out[$k] = 'shown';
+                } catch (\moodle_exception $e) {
+                    $out[$k] = 'denied';
+                }
+            }
+            $this->setAdminUser();
+            return $out;
+        };
+
+        $before = $views();
+        $this->assertCount(count($quba->get_slots()), array_filter($before['modal']), 'Every slot is shown.');
+        $this->assertSame(\local_catquiz\local\attempt\attempt_debug_export::PROGRESS_PRESENT, $before['debug']->progressstate);
+        $this->assertNotNull($before['privacy']->workingstate);
+        $this->assertSame(['page' => 'denied', 'modal' => 'denied'], $denied(), 'Another person sees nothing before.');
+
+        set_config('progressretention', 'minimal', 'local_catquiz');
+        ob_start();
+        (new cleanup_attempt_progress())->execute();
+        ob_end_clean();
+        $this->assertFalse($DB->record_exists('local_catquiz_progress', ['attemptid' => $catattemptid]));
+
+        $after = $views();
+        // Review and modal: the same question with the same response, slot by slot.
+        $this->assertSame($before['modal'], $after['modal']);
+        // Debug export: everything kept that is not the working state; the working state is named absent, not made up.
+        foreach (
+            ['hostattemptid', 'catattemptid', 'lifecycle', 'host', 'schema', 'snapshot', 'snapshottime', 'debuginfo',
+            'foreignprogressrows', 'administrations'] as $field
+        ) {
+            $this->assertEquals($before['debug']->$field, $after['debug']->$field, "debug export: $field");
+        }
+        $this->assertNotNull($after['debug']->debuginfo, 'The rows of the run are kept with the attempt.');
+        $this->assertSame(\local_catquiz\local\attempt\attempt_debug_export::PROGRESS_ABSENT, $after['debug']->progressstate);
+        $this->assertNull($after['debug']->progress);
+        $this->assertNull($after['debug']->progresstime);
+        $this->assertStringStartsWith('%PDF-', $after['pdf']);
+        // Privacy export: the attempt, its result and its scales unchanged; the removed working state is not there.
+        $kept = fn(\stdClass $e) => array_diff_key((array) $e, ['workingstate' => true]);
+        $this->assertEquals($kept($before['privacy']), $kept($after['privacy']));
+        $this->assertNull($after['privacy']->workingstate);
+        // Rights: still nothing for another person.
+        $this->assertSame(['page' => 'denied', 'modal' => 'denied'], $denied(), 'Another person sees nothing after.');
+
+        // A scale renamed after the cleanup: shown with its new name (decision of #177 D), every number the same.
+        $page = $this->result_page($attemptid);
+        $old = (string) $DB->get_field('local_catquiz_catscales', 'name', ['id' => $this->rootid]);
+        $new = 'Renamed scale 03.12.';
+        $this->assertNotSame([], array_filter($page, fn($t) => str_contains($t, $old)), 'The page names the scale.');
+        $DB->set_field('local_catquiz_catscales', 'name', $new, ['id' => $this->rootid]);
+        $this->purge_caches();
+        $renamed = $this->result_page($attemptid);
+        // The CAT context keeps its own name (created after the scale at the time); it is not the name of the scale.
+        $contextname = (string) $DB->get_field('local_catquiz_catcontext', 'name', ['id' => $this->contextid]);
+        $this->assertSame(
+            [],
+            array_filter($renamed, fn($t) => str_contains(str_replace($contextname, '', $t), $old)),
+            'The old name of the scale is shown nowhere.'
+        );
+        $this->assertSame($page, array_map(fn($t) => str_replace($new, $old, $t), $renamed), 'Only the name changed.');
     }
 }
