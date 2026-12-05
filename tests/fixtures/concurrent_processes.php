@@ -130,6 +130,11 @@ trait local_catquiz_concurrent_processes {
                     global $DB;
                     $DB = \moodle_database::get_driver_instance($CFG->dbtype, $CFG->dblibrary);
                     $DB->connect($CFG->dbhost, $CFG->dbuser, $CFG->dbpass, $CFG->dbname, $CFG->prefix, $CFG->dboptions);
+                    // The cache stores too, as a request of its own has them (#180 DoD1, Redis): a store of the parent
+                    // can be a connection - one Redis socket for parent and children mixes the replies. The parent's
+                    // stores are kept, not closed, until pcntl_exec() below ends the process without a shutdown.
+                    $inheritedcaches = clone \cache_factory::instance();
+                    \cache_factory::reset();
                     while (microtime(true) < $start) {
                         usleep(200);
                     }

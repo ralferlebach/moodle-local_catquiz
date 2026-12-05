@@ -277,6 +277,44 @@ final class pool_single_flight_test extends advanced_testcase {
     }
 
     /**
+     * #180 DoD1: the processes meet the store of the site, each through a connection of its own (re-audit 04.12.2026:
+     * the Redis variant of these tests). With CATQUIZ_EXPECT_CACHESTORE set (the CI cell of a store), that store and no
+     * other: a run that fell back to the file store would not pass for the Redis evidence.
+     */
+    public function test_the_processes_meet_the_store_of_the_site(): void {
+        $store = self::store_of('runtimepool');
+        $expected = getenv('CATQUIZ_EXPECT_CACHESTORE');
+        if ($expected !== false && $expected !== '') {
+            $this->assertSame('cachestore_' . $expected, $store);
+        }
+        $results = $this->at_the_same_time(2, function (int $i): array {
+            $cache = cache::make('local_catquiz', 'runtimepool');
+            $cache->set('storeprobe' . $i, $i);
+            return [self::store_of('runtimepool'), $cache->get('storeprobe' . (1 - $i))];
+        });
+        foreach ($results as $i => $result) {
+            $this->assertArrayNotHasKey('error', $result, "Process $i: " . ($result['error'] ?? ''));
+            $this->assertSame($store, $result['ok'][0], "Process $i uses another store.");
+        }
+        // What one process wrote, the other one can read - one shared store (the second may have read before the first wrote).
+        $shared = cache::make('local_catquiz', 'runtimepool');
+        $this->assertSame([0, 1], [$shared->get('storeprobe0'), $shared->get('storeprobe1')]);
+        $shared->purge();
+    }
+
+    /**
+     * The class of the store behind a cache of this plugin.
+     *
+     * @param string $area
+     * @return string
+     */
+    private static function store_of(string $area): string {
+        $cache = cache::make('local_catquiz', $area);
+        $method = new \ReflectionMethod($cache, 'get_store');
+        return get_class($method->invoke($cache));
+    }
+
+    /**
      * #180 AK1, DoD1: processes that miss the same pool at the same instant build it once; the others wait and read it
      * from the store. RED before: every process that missed loaded the pool itself (CLARA: 30 loads in one wave).
      *

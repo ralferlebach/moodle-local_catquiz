@@ -487,7 +487,7 @@ jobs:
 
   # ── PHPUnit (reduced, representative matrix - parallel) ──────────────────
   phpunit:
-    name: "PHPUnit / PHP ${{ matrix.php }} / ${{ matrix.database }}"
+    name: "PHPUnit / PHP ${{ matrix.php }} / ${{ matrix.database }}${{ matrix.cache && format(' / {0}', matrix.cache) || '' }}"
     runs-on: ubuntu-22.04
     needs: [lint-php]
 
@@ -517,6 +517,13 @@ jobs:
         ports:
           - 3306:3306
         options: --health-cmd="mysqladmin ping" --health-interval 10s --health-timeout 5s --health-retries 3
+      # #180 DoD1 (Abschlussauftrag 04.12.2026): the shared store of the Redis cell. Started in every cell, used by
+      # the one with cache: redis only.
+      redis:
+        image: mirror.gcr.io/library/redis:7
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 3
 
     strategy:
       fail-fast: false
@@ -528,6 +535,9 @@ jobs:
           - { php: '8.3', database: pgsql }
           # CI-Nacharbeitsauftrag 17.11.2026: Moodle 4.5 mit PHP 8.2 und 8.3, jeweils MariaDB und PostgreSQL.
           - { php: '8.3', database: mariadb }
+          # #180 DoD1 (Abschlussauftrag 04.12.2026): Redis is a supported shared store (doc/issue-179-cache-wettlauf.md
+          # §4.1). This cell puts the application caches into Redis and runs the deterministic pool tests there.
+          - { php: '8.3', database: pgsql, cache: redis }
 
     steps:
       - uses: actions/checkout@v4
@@ -541,7 +551,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           # pcntl: the concurrency tests fork real processes (CATQUIZ_REQUIRE_CONCURRENCY).
-          extensions: pcntl
+          extensions: pcntl${{ matrix.cache == 'redis' && ', redis' || '' }}
           ini-values: max_input_vars=5000
           coverage: none
 
@@ -599,6 +609,12 @@ jobs:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: MOODLE_405_STABLE
 
+      # #180 DoD1: Moodle's own test switches put every application cache of the test site into Redis
+      # (cache/tests/fixtures/lib.php, cache_config_testing::create_default_configuration()).
+      - name: Application caches in Redis
+        if: ${{ matrix.cache == 'redis' }}
+        run: moodle-plugin-ci add-config 'define("TEST_CACHE_USING_APPLICATION_STORE", "redis"); define("TEST_CACHESTORE_REDIS_TESTSERVERS", "127.0.0.1");'
+
       - name: PHPUnit tests
         if: ${{ always() }}
         env:
@@ -607,12 +623,17 @@ jobs:
           # Issue #180 (audit 30.11.2026): what each process of the single-flight tests did - scope, revision, reason of
           # the miss, lock wait, second read, loads, published - as JSON in the evidence artifact of the cell.
           CATQUIZ_TEST_ARTIFACTS: ${{ github.workspace }}/ci-logs/evidence/pool-single-flight
+          # #180 DoD1: the store the cell must run on - a fallback to the file store fails the Redis cell.
+          CATQUIZ_EXPECT_CACHESTORE: ${{ matrix.cache }}
         # Re-audit 19.11.2026 (CI P0): the call moodle-plugin-ci makes - vendor/bin/phpunit with the testsuite of the
         # component, from the Moodle root - plus a JUnit log, which the evidence step below reads.
         run: |
           set -o pipefail
           cd moodle
-          vendor/bin/phpunit --testsuite local_catquiz_testsuite --testdox --fail-on-warning \
+          # The Redis cell runs the tests of #180 DoD1 only; runtime_pool_test steps through the file store on purpose.
+          only=()
+          [ "${{ matrix.cache }}" = redis ] && only=(--filter 'pool_single_flight_test|pool_revision_test')
+          vendor/bin/phpunit --testsuite local_catquiz_testsuite "${only[@]}" --testdox --fail-on-warning \
             --log-junit "$GITHUB_WORKSPACE/ci-logs/junit.xml" 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/phpunit.log"
 
 
@@ -625,7 +646,7 @@ jobs:
       # without holding up everything else. Not blocking: a timeout in this one
       # case should be visible, not fatal to the pipeline.
       - name: "PHPUnit (slow estimator case)"
-        if: always()
+        if: ${{ always() && matrix.cache != 'redis' }}
         continue-on-error: true
         timeout-minutes: 20
         env:
@@ -646,19 +667,19 @@ jobs:
           CI_EVIDENCE_SELF: local_catquiz
         run: >-
           python3 plugin/.github/scripts/ci_evidence.py
-          --title "PHPUnit / MOODLE_405_STABLE / PHP ${{ matrix.php }} / ${{ matrix.database }}"
+          --title "PHPUnit / MOODLE_405_STABLE / PHP ${{ matrix.php }} / ${{ matrix.database }}${{ matrix.cache && format(' / {0}', matrix.cache) || '' }}"
           --moodle moodle --db ${{ matrix.database }}
           --component local_catquiz=plugin
           --component mod_adaptivequiz=moodle-plugin-ci-plugins/moodle-mod_adaptivequiz
           --component adaptivequizcatmodel_catquiz=moodle-plugin-ci-plugins/moodle-adaptivequizcatmodel_catquiz
-          --junit ci-logs/junit.xml --required plugin/.github/ci-required-tests.txt
+          --junit ci-logs/junit.xml --required plugin/.github/ci-required-tests${{ matrix.cache == 'redis' && '-redis' || '' }}.txt
           --out ci-logs/evidence
 
       - name: Upload evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: evidence-phpunit-MOODLE_405_STABLE-${{ matrix.php }}-${{ matrix.database }}
+          name: evidence-phpunit-MOODLE_405_STABLE-${{ matrix.php }}-${{ matrix.database }}${{ matrix.cache && format('-{0}', matrix.cache) || '' }}
           path: |
             ci-logs/evidence
             ci-logs/junit.xml
@@ -675,7 +696,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: error-summary-dev-phpunit-${{ matrix.php }}-${{ matrix.database }}
+          name: error-summary-dev-phpunit-${{ matrix.php }}-${{ matrix.database }}${{ matrix.cache && format('-{0}', matrix.cache) || '' }}
           path: ci-logs
           retention-days: 7
           if-no-files-found: ignore
