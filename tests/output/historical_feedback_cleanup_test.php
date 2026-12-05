@@ -195,9 +195,11 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
     /**
      * Plays an attempt to its end, with the feedback after every answer, and finalises it.
      *
+     * @param int $answers How many questions are answered (at most).
+     * @param bool $finish Whether the attempt is finished and finalised; false leaves it running.
      * @return int adaptivequiz_attempt.id
      */
-    private function play_and_finish(): int {
+    private function play_and_finish(int $answers = 60, bool $finish = true): int {
         global $DB, $USER;
         putenv('CATQUIZ_TESTING_SKIP_FEEDBACK');
         catquiz_handler::prepare_attempt_caches();
@@ -205,7 +207,7 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         $quba = question_engine::make_questions_usage_by_activity('mod_adaptivequiz', context_module::instance($cm->id));
         $quba->set_preferred_behaviour('deferredfeedback');
         $attemptid = (int) (new attempt($this->adaptivequiz, $USER->id))->get_attempt()->id;
-        for ($i = 0; $i < 60; $i++) {
+        for ($i = 0; $i < $answers; $i++) {
             $record = $DB->get_record('adaptivequiz_attempt', ['id' => $attemptid], '*', MUST_EXIST);
             $attempt = new attempt($this->adaptivequiz, $record->userid);
             $result = catquiz_handler::fetch_question_id(
@@ -231,6 +233,9 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
             if ($i === 0) {
                 $attempt->set_quba_id($quba->get_id());
             }
+        }
+        if (!$finish) {
+            return $attemptid;
         }
         $DB->set_field('adaptivequiz_attempt', 'attemptstate', 'complete', ['id' => $attemptid]);
         $DB->set_field('adaptivequiz_attempt', 'timemodified', time() - 10, ['id' => $attemptid]);
@@ -436,6 +441,128 @@ final class historical_feedback_cleanup_test extends advanced_testcase {
         // Read only: no progress created again, no attempt row added.
         $this->assertFalse($DB->record_exists('local_catquiz_progress', ['attemptid' => $catattemptid]));
         $this->assertSame($attemptsbefore, $DB->count_records('local_catquiz_attempts'));
+    }
+
+    /**
+     * A language pack "de" for the test site: only its language configuration, with the German separators. The plugins
+     * bring their German strings (lang/de); the strings of the core fall back to English.
+     */
+    private function install_german(): void {
+        global $CFG;
+        $dir = $CFG->dataroot . '/lang/de';
+        make_writable_directory($dir);
+        file_put_contents($dir . '/langconfig.php', "<?php\n\$string['thislanguage'] = 'Deutsch';\n"
+            . "\$string['thislanguageint'] = 'German';\n\$string['parentlanguage'] = '';\n"
+            . "\$string['decsep'] = ',';\n\$string['thousandssep'] = '.';\n");
+        get_string_manager()->reset_caches(true);
+    }
+
+    /**
+     * The result page in a language.
+     *
+     * @param int $attemptid
+     * @param string $lang
+     * @return array section => visible text
+     */
+    private function result_page_in(int $attemptid, string $lang): array {
+        $previous = force_current_language($lang);
+        try {
+            $this->assertSame($lang, current_language());
+            $this->purge_caches();
+            return $this->result_page($attemptid);
+        } finally {
+            force_current_language($previous);
+            $this->purge_caches();
+        }
+    }
+
+    /**
+     * The values a section shows: every number with two decimals, the decimal separator of the language set aside.
+     *
+     * @param array $page section => text
+     * @return array section => numbers
+     */
+    private static function values(array $page): array {
+        return array_map(function (string $text): array {
+            // The name of an automatic CAT context carries the time of its creation ("autocontext_Simulation_5/12/26,
+            // 08:12"): not a value of the feedback.
+            $text = preg_replace('~autocontext_[^\s”"]*(?:\s\d\d:\d\d)?~u', '', $text);
+            preg_match_all('~-?\d+[.,]\d\d(?!\d)~u', $text, $matches);
+            return array_map(fn(string $n) => str_replace(',', '.', $n), $matches[0]);
+        }, $page);
+    }
+
+    /**
+     * Issue #168 DoD6 (Abschlussauftrag 04.12.2026): the feedback in English and in German - live (a running attempt),
+     * final (the finished attempt) and historical (after the retention task removed the progress). In every state the
+     * German page shows the same sections, the same values (scores, standard errors, the ability of every question
+     * in the graph, the comparison) and German text; the historical page is the final one, in both languages. The
+     * sections and values are the golden tests/fixtures/attempt_trace_golden.json (key "feedback, English and German").
+     */
+    public function test_the_feedback_reads_the_same_in_english_and_german(): void {
+        global $DB;
+        $this->install_german();
+        $this->settings(LOCAL_CATQUIZ_STRATEGY_LOWESTSUB, 50);
+        $german = '~Der Test misst|Fähigkeit~u';
+
+        // Live: a running attempt.
+        $running = $this->play_and_finish(20, false);
+        $this->purge_caches();
+        $liveen = $this->result_page_in($running, 'en');
+        $livede = $this->result_page_in($running, 'de');
+        $this->assertSame(array_keys($liveen), array_keys($livede));
+        foreach ($liveen as $section => $text) {
+            $this->assertStringNotContainsString('EXCEPTION', $text, "live/en $section");
+            $this->assertStringNotContainsString('EXCEPTION', $livede[$section], "live/de $section");
+            $this->assertSame($text === '', $livede[$section] === '', "live $section is shown in both or in neither");
+        }
+        $this->assertSame(self::values($liveen), self::values($livede), 'Live: the same values in both languages.');
+        $this->assertMatchesRegularExpression($german, implode(' ', $livede), 'Live: German text.');
+        $this->assertDoesNotMatchRegularExpression($german, implode(' ', $liveen));
+
+        // Final: another attempt, finished and finalised.
+        $DB->delete_records('adaptivequiz_attempt', ['id' => $running]);
+        $attemptid = $this->play_and_finish();
+        $catattemptid = (int) catquiz::get_cat_attempt_id($attemptid, 'mod_adaptivequiz');
+        $this->purge_caches();
+        $finalen = $this->result_page_in($attemptid, 'en');
+        $finalde = $this->result_page_in($attemptid, 'de');
+        $this->assertSame(array_keys($finalen), array_keys($finalde));
+        foreach ($finalen as $section => $text) {
+            $this->assertStringNotContainsString('EXCEPTION', $finalde[$section], "final/de $section");
+            $this->assertSame($text === '', $finalde[$section] === '', "final $section is shown in both or in neither");
+        }
+        $this->assertSame(self::values($finalen), self::values($finalde), 'Final: the same values in both languages.');
+        $this->assertMatchesRegularExpression($german, implode(' ', $finalde), 'Final: German text.');
+        $this->assertNotEmpty(array_filter(self::values($finalde)), 'The final page shows values.');
+
+        // Historical: the retention task removes the progress; the page stays the final one, in both languages.
+        set_config('progressretention', 'minimal', 'local_catquiz');
+        ob_start();
+        (new cleanup_attempt_progress())->execute();
+        ob_end_clean();
+        $this->assertFalse($DB->record_exists('local_catquiz_progress', ['attemptid' => $catattemptid]));
+        $this->assertSame($finalen, $this->result_page_in($attemptid, 'en'), 'Historical = final, in English.');
+        $this->assertSame($finalde, $this->result_page_in($attemptid, 'de'), 'Historical = final, in German.');
+        // The golden (shared with the trace of the attempt, AP3 of 04.12.2026): per state the sections shown and the
+        // values, the same in both languages - so a change of a value turns this red, not only a difference between them.
+        $record = [];
+        foreach (['live' => $livede, 'final' => $finalde] as $state => $page) {
+            $record[$state] = ['shown' => array_map(fn(string $text) => $text !== '', $page), 'values' => self::values($page)];
+        }
+        $goldenfile = __DIR__ . '/../fixtures/attempt_trace_golden.json';
+        $golden = json_decode((string) file_get_contents($goldenfile), true);
+        if (getenv('CATQUIZ_WRITE_GOLDEN')) {
+            $golden['feedback, English and German'] = $record;
+            ksort($golden);
+            file_put_contents($goldenfile, json_encode($golden, JSON_PRETTY_PRINT) . "\n");
+        }
+        $this->assertSame($golden['feedback, English and German'] ?? null, $record, 'The feedback against its golden.');
+        $this->evidence('feedback in English and German, live, final, historical', [
+            'live' => ['en' => $this->digest($liveen), 'de' => $this->digest($livede), 'values' => self::values($livede)],
+            'final' => ['en' => $this->digest($finalen), 'de' => $this->digest($finalde), 'values' => self::values($finalde)],
+            'historical_same_as_final' => true,
+        ]);
     }
 
     /**

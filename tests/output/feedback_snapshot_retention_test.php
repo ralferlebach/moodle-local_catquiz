@@ -117,6 +117,30 @@ final class feedback_snapshot_retention_test extends advanced_testcase {
     }
 
     /**
+     * Issue #168 AK08 (Abschlussauftrag 04.12.2026): the snapshot in the session cache holds no copy of the progress -
+     * the progress has a cache of its own -, and a snapshot read from the cache has the progress of the attempt, the
+     * object the feedback works with. A snapshot without a progress (read from the database) gets none. RED before: the
+     * progress was serialised into the snapshot with every answer (2.6 KB more per answer, written and read again - the
+     * part of the feedback update that grew with the length of the attempt).
+     */
+    public function test_the_snapshot_holds_no_copy_of_the_progress(): void {
+        $this->resetAfterTest();
+        $feedback = $this->feedback(503);
+        $this->numplayed = 7;
+        $progress = $feedback->get_progress();
+        $this->save($feedback, ['marker' => 7, 'progress' => $progress]);
+
+        $entry = $this->cache()->get('feedbackdata_503');
+        $this->assertSame(['marker' => 7], $entry['data'], 'The stored snapshot holds no progress.');
+        $loaded = $feedback->load_feedbackdata();
+        $this->assertSame(7, $loaded['marker']);
+        $this->assertSame($progress, $loaded['progress'], 'Read from the cache, it has the progress of the attempt.');
+
+        $this->save($feedback, ['marker' => 8]);
+        $this->assertArrayNotHasKey('progress', $feedback->load_feedbackdata(), 'A snapshot without a progress gets none.');
+    }
+
+    /**
      * Regression for the operator precedence: after item 42 the earlier code deleted _0 and left
      * _1 … _41. Keys the earlier code left for a running attempt are removed on the first write.
      *

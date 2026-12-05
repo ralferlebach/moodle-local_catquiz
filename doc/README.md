@@ -56,6 +56,8 @@ Zwei Arten von Dokumenten:
 - **issue-177-feldinventur.md** – #177 Teil A: welche Felder des Progress gelesen werden und wohin sie im neuen Modell
   gehen.
 - **issue-177-datenmodell.md** – #177: Kopf fester Größe und Ereignistabelle, ID-Domänen, Schreiben/Lesen, Texte, Abschluss und Retention, Upgrade/Konversion/Rückweg (CLI), Privacy/Backup, Grenzen (Sitzungs-Cache).
+- **attempt-trace-golden.md** – Gemeinsamer Versuchs-Trace mit Golden (Abschlussauftrag 04.12.2026, AP3): Aufrufe und Eingaben je Request, Events mit Parameterversion und θ/SE/N, QUBA, Ergebnis, Note, Abschluss; wiederholter Slot, Eviction; alt/neu-Vergleich.
+- **issue-161-abschluss.md** – #161 DoD5: belegte Ursachen der Laufzeit, Nicht-Ursachen, offene SLO-Frage.
 - **issue-177-nachweise.md** – #177: AK/DoD-Stand, Engine-Läufe 625 Antworten (5.1/PG, 4.5/MariaDB), Persistenz-Simulation bis 10.000, Golden sechs Strategien, Tests und Zahntests, Befunde; Belege in `evidence/issue-177/` (nur 1.3-Paket).
 - **re-audit-2026-11-27-nachweise.md** – Nacharbeit zum Re-Audit vom 27.11.2026 (1.3.2/1.2.2): #177 P0 QUBA-Identität (rot/grün, Zahntests), Persistenz bis 10.000 mit Sitzungs-Cache und Kaltladen, MariaDB-Redo je Span, k6 A/B, #168-Reihe, #157- und #176-Zahntests, volle Suiten; Rohdaten im Nachweis-ZIP.
 - **issue-157-aufrufstellen.md** – #157: jede Stelle, die Itempool oder Itemparameter liest, mit Filter und Verbraucher; Zuordnung von `context_item_pool_test`; was nur der Betrieb belegen kann. Seit 02.12. mit statischem Vollaudit (Manifest, Test `call_site_audit_test`) und drei behobenen Befunden.

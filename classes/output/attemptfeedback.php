@@ -240,7 +240,9 @@ class attemptfeedback implements renderable, templatable {
         ) {
             return;
         }
-        $existingdata = $this->load_feedbackdata();
+        // Issue #168 AK08 (Abschlussauftrag 04.12.2026): a span per part of the update - load, generators, session
+        // cache, database. No cost while the trace is off.
+        $existingdata = timeline::span('feedback:load', fn() => $this->load_feedbackdata());
         if (isset($newdata['catscaleid']) && !isset($existingdata['catscaleid'])) {
             $existingdata['catscaleid'] = $newdata['catscaleid'];
         }
@@ -256,10 +258,13 @@ class attemptfeedback implements renderable, templatable {
         if (!$atend) {
             $generators = array_filter($generators, fn(feedbackgenerator $g) => $g->records_every_answer());
         }
-        $updateddata = $this->load_data_from_generators($generators, $existingdata, $newdata);
+        $updateddata = timeline::span(
+            'feedback:generators',
+            fn() => $this->load_data_from_generators($generators, $existingdata, $newdata)
+        );
         $updateddata[self::SCOPE_KEY] = $atend ? self::SCOPE_END : self::SCOPE_ANSWER;
 
-        $this->save_to_cache($updateddata);
+        timeline::span('feedback:cache', fn() => $this->save_to_cache($updateddata));
 
         timeline::span('feedback:save', fn() => catquiz::save_attempt_to_db($updateddata));
     }
@@ -602,7 +607,7 @@ class attemptfeedback implements renderable, templatable {
         // Remove extra keys that we do not want to store because that can make this too large.
         $excludekeys = ['questions', 'original_questions', 'questionsperscale'];
         $newdata = array_filter($newdata, fn ($k) => !in_array($k, $excludekeys), ARRAY_FILTER_USE_KEY);
-        $newdata = $this->add_default_data($newdata);
+        $newdata = timeline::span('feedback:add_default_data', fn() => $this->add_default_data($newdata));
         // Issue #168: the context of the selection (abilities, standard errors) belongs to the snapshot even when no
         // generator adds anything - the feedback built at the end, or for a view, reads it from there. With at least
         // one generator answering this is what the merge below did already.
@@ -1304,7 +1309,12 @@ class attemptfeedback implements renderable, templatable {
         ) {
             return null;
         }
-        return $entry['data'];
+        $data = $entry['data'];
+        if (!empty($entry['progress'])) {
+            // The progress was in the snapshot; it is the attempt's, with the same number of questions played.
+            $data['progress'] = $this->get_progress();
+        }
+        return $data;
     }
 
     /**
@@ -1328,6 +1338,23 @@ class attemptfeedback implements renderable, templatable {
                 range(0, $numplayed)
             ));
         }
-        $cache->set($key, ['numplayed' => $numplayed, 'data' => $data]);
+        // Issue #168 AK08 (Abschlussauftrag 04.12.2026): the progress is not copied into the snapshot. It has a cache of
+        // its own (progress::save()); a serialised copy here doubled what the session holds and was written and read
+        // again with every answer - the cost of the feedback update that grew with the length of the attempt.
+        // load_from_cache() puts the progress of the attempt back where the snapshot had one.
+        $entry = ['numplayed' => $numplayed, 'data' => $data];
+        if (isset($data['progress'])) {
+            $entry['progress'] = true;
+            unset($entry['data']['progress']);
+        }
+        if (timeline::enabled()) {
+            // Issue #168 AK08: what the entry weighs, serialised - and the share of the progress in it - only while
+            // the trace is on (serialising costs; the store may serialise it itself).
+            $serialised = serialize($entry);
+            timeline::note('cachebytes', strlen($serialised));
+            timeline::note('cacheobjects', preg_match_all('/(?:^|[;{}])O:\d+:"/', $serialised));
+            timeline::note('progressbytes', isset($entry['data']['progress']) ? strlen(serialize($entry['data']['progress'])) : 0);
+        }
+        $cache->set($key, $entry);
     }
 }

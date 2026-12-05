@@ -4,6 +4,38 @@ Gilt für beide Linien: 1.3 (`migration-zu-moodle-5.x`, 1.3.2 = 2026112703) und 
 1.2.2 = 2026112702). `progress.php` ist in beiden Linien gleich. Feldinventur: `doc/issue-177-feldinventur.md`.
 Entscheidungen: `doc/entscheidungen-2026-11-21.md` (4–8, 12). Messung: `doc/issue-177-nachweise.md`.
 
+## 0. Abschluss-Index (DoD9, Stand 05.12.2026)
+
+Die Dokumentation von #177 besteht aus vier Dokumenten und zwei Ergänzungen vom 04./05.12.2026. Gemeinsam decken sie
+die Themen von DoD9 ab:
+
+| Thema | Fundstelle |
+|---|---|
+| Datenmodell (Kopf, Ereignisse) | dieses Dokument §2 |
+| ID-Domänen | dieses Dokument §3, §4a |
+| historische Snapshots, Historie, Retention | dieses Dokument §5; `issue-177-nachweise.md` §1 (AK6) |
+| Privacy, Backup | dieses Dokument §7; `issue-177-nachweise.md` §1 (AK10) |
+| Query- und Write-Budgets | `issue-177-nachweise.md` §2 (625 Antworten), §3 (25 … 10.000, Persistenz-Simulation) |
+| Upgrade, Konversion, Rückweg | dieses Dokument §6 |
+| welche Antwort zählt (Entscheidung 8), Mehrfachslots | `issue-177-antwortvertrag.md`; dieses Dokument §4a |
+| Feldinventur des alten Progress | `issue-177-feldinventur.md` |
+| aktuelle Namen umbenannter Skalen | dieses Dokument §4 („Texte (D)“) |
+| Golden und gemeinsamer Versuchs-Trace (AK4/DoD3/DoD10) | `issue-177-nachweise.md` §4; `attempt-trace-golden.md` (Trace mit Fraction, QUBA, Gradebook/Completion, Snapshot/Graph, Finalisierung, Pilot/Provenienz, Eviction, wiederholter Slot; alt/neu) |
+| physisches Redo-Wachstum (AK2/DoD6) | Abschlussbericht vom 05.12.2026, Nachweis `177-redo/`: Das Wachstum stammt aus dem Antwortpfad des Benchmarks (`finish_all_questions`), nicht aus dem Plugin. |
+| dokumentierte Grenzen | dieses Dokument §8; `issue-177-nachweise.md` §7 |
+
+**Korrektur aus dem Golden-Trace (05.12.2026):** Nach einer Eviction des Caches mitten im Versuch las die Engine die
+gespeicherten Schätzungen anders ein als vor der Eviction. Daraus entstanden zwei Fehler:
+
+- **Typen:** Die gespeicherten Schätzungen kamen ohne Typen zurück. JSON schreibt `1000.0` als `1000`. Deshalb galt beim
+  nächsten Speichern jede solche Skala als geändert und wurde erneut geschrieben.
+- **Standardfehler:** Die Standardfehler der letzten Schätzung fehlten. Ein Request ohne Schätzung, etwa eine
+  Pilotantwort, schrieb sie deshalb als „unbekannt“.
+
+Seit 2026120500 (beide Linien) lädt `progress` die gespeicherten Schätzungen typgleich ein und übernimmt deren
+Standardfehler. Der Golden-Test mit Eviction belegt das; ohne die Korrektur ist er rot. Die Fähigkeiten, die Fragefolge
+und das Ergebnis waren vorher und nachher gleich. Betroffen war nur der Inhalt der Ereignisse.
+
 ## 1. Ziel und Ergebnis in einem Satz
 
 Vorher wurde bei jeder Antwort der ganze Progress neu geschrieben, zweimal je Request: gespielte Fragen mit 38 Feldern,

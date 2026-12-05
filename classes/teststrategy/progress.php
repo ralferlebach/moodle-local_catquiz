@@ -948,6 +948,13 @@ class progress implements JsonSerializable {
             $instance->savedscalestates = $markers['savedscalestates'];
             $instance->savedtrace = $markers['savedtrace'];
             $instance->savedestimates = $markers['savedestimates'];
+            // Issue #177 DoD10 (04.12.2026): the standard errors of the last stored estimates. Without them a request after
+            // an eviction of the cache that estimates nothing - a pilot answer - stored them as unknown.
+            foreach ($instance->savedestimates as $scaleid => $estimate) {
+                if ($estimate[1] !== null) {
+                    $instance->standarderrors[$scaleid] = $estimate[1];
+                }
+            }
             $instance->saveddebugrows = $markers['saveddebugrows'];
             $instance->debugrows = array_map(fn($row) => (array) $row, (array) ($data->debugrows ?? []));
         }
@@ -1071,7 +1078,14 @@ class progress implements JsonSerializable {
             }
             if ($row->estimatesdelta !== null) {
                 foreach ((array) json_decode((string) $row->estimatesdelta, true) as $scaleid => $estimate) {
-                    $estimates[$scaleid] = array_values((array) $estimate);
+                    // Issue #177 DoD10 (04.12.2026): typed as estimates_delta() builds them. JSON stores 1000.0 as 1000;
+                    // after a reload the strict comparison took every such scale for changed and wrote it again.
+                    $estimate = array_values((array) $estimate);
+                    $estimates[$scaleid] = [
+                        (float) ($estimate[0] ?? 0),
+                        isset($estimate[1]) ? (float) $estimate[1] : null,
+                        (int) ($estimate[2] ?? 0),
+                    ];
                 }
             }
         }

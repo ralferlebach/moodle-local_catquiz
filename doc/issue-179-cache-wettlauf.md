@@ -263,7 +263,17 @@ Ergebnis:
   §5.3. Ein Purge legt dann ein neues Verzeichnis an und löscht keine Datei unter einem Leser.
 - Gemessener Nachweis dieser Konfiguration: §5.5 (`asyncpurge`, Definitions-Purge 10/s, 0 falsche/leere Pools,
   0 Warnungen).
-- Redis ist atomar (§4.1). Andere Stores sind nicht im vereinbarten Supportumfang geprüft.
+- **Grenze von `asyncpurge` unter 4.5** (Abschlussauftrag 04.12.2026, Kern `cachestore_file::purge()`): Das neue
+  Verzeichnis heißt nach der Sekunde. Ein zweiter Purge derselben Definition in derselben Sekunde landet im selben
+  Verzeichnis und löscht nichts; erst die Ad-hoc-Aufgabe `cachestore_file\task\asyncpurge` entfernt es beim
+  nächsten Cron. Für die ereignisinvalidierten Definitionen (`catscales`, `catcontexts`, `catquiz_item_params`,
+  `teststrategies`, `cattest_active_scales`, `catscales_num_items`, Tabellen-Caches) heißt das: Zwei Änderungen
+  in derselben Sekunde können bis zum nächsten Cron-Lauf den Stand nach der ersten liefern. Die Pools
+  (`runtimepool`, `runtimepoolrevision`) sind nicht betroffen; sie hängen an Revisions-Tokens, nicht am Purge.
+  Ohne `asyncpurge` gibt es dieses Fenster nicht, dafür die mögliche Warnung des Kerns unter einem Leser.
+- Redis ist atomar (§4.1) und seit 04.12.2026 ausgeführt: CI-Zelle `cache: redis`, `pool_single_flight_test` und
+  `pool_revision_test` auf Redis (siehe `issue-180-single-flight.md`). Andere Stores sind nicht im vereinbarten
+  Supportumfang geprüft.
 
 ### 6.2 AK2 von #180 berührt #179: Fehler des Stores beim Schreiben der Revisionen
 

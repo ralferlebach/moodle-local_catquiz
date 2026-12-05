@@ -1,0 +1,12 @@
+# The Redis cell (#180 DoD1, Abschlussauftrag 04.12.2026): the application caches of the test site in Redis, the
+# deterministic pool tests on it. Each must run, pass and not be skipped; .github/scripts/ci_evidence.py checks it.
+pool_single_flight_test              # #180 DoD1 real processes, barriers, waves, faults, revision, scopes, readers/writers
+pool_revision_test                   # #180 DoD1 revisions, eviction by lifetime and budget, store faults
+pool_single_flight_test::test_the_processes_meet_the_store_of_the_site  # #180 DoD1 parent and processes on Redis
+pool_single_flight_test::test_a_cold_miss_of_many_processes_loads_once  # #180 DoD1 2 and 30 processes
+pool_single_flight_test::test_two_expiry_waves_load_once_each  # #180 DoD1 two expiry waves
+pool_single_flight_test::test_a_failed_load_publishes_nothing_and_the_next_one_loads  # #180 DoD1 loader fault
+pool_single_flight_test::test_a_change_of_the_items_during_the_load_is_loaded_again  # #180 DoD1 revision change
+pool_single_flight_test::test_several_pools_load_once_each_and_side_by_side  # #180 DoD1 several scope keys
+pool_single_flight_test::test_a_reader_of_an_old_revision_while_a_writer_changes_the_pool  # #180 DoD1 reader/writer
+pool_revision_test::test_the_store_keeps_replaced_pools_by_lifetime_and_budget  # #180 DoD1 eviction

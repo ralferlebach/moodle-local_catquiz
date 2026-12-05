@@ -71,7 +71,7 @@ use mod_adaptivequiz\local\attempt;
 [$options] = cli_get_params([
     'help' => false, 'setup' => false, 'confirm' => false, 'run' => false, 'items' => 2500, 'users' => 40,
     'strategy' => LOCAL_CATQUIZ_STRATEGY_LOWESTSUB, 'attempts' => 3, 'questions' => 26, 'minquestions' => 20,
-    'semin' => 0.05, 'cold' => false, 'workers' => 1, 'worker' => -1, 'seed' => 4, 'json' => '',
+    'semin' => 0.05, 'cold' => false, 'workers' => 1, 'worker' => -1, 'seed' => 4, 'json' => '', 'epoch' => 0,
     'everyanswer' => false, 'hostend' => false, 'spanbytes' => false, 'notimelimit' => false,
 ], ['h' => 'help']);
 
@@ -319,6 +319,9 @@ if ($options['worker'] < 0) {
     }
     \cache_helper::purge_all();
     $steps = [];
+    // Issue #161 AK7: one start for all workers, so that a step tells when it began - the time an attempt waited for a
+    // worker is the start of its first request, apart from the time of its requests.
+    $options['epoch'] = sprintf('%.6F', microtime(true));
     if ($workers === 1) {
         $options['worker'] = 0;
     } else {
@@ -328,7 +331,7 @@ if ($options['worker'] < 0) {
             $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' --run --worker=' . $w
                 . ' --workers=' . $workers . ' --strategy=' . $strategy . ' --attempts=' . (int) $options['attempts']
                 . ' --questions=' . (int) $options['questions'] . ' --minquestions=' . (int) $options['minquestions']
-                . ' --semin=' . (float) $options['semin'] . ' --seed=' . (int) $options['seed']
+                . ' --semin=' . (float) $options['semin'] . ' --seed=' . (int) $options['seed'] . ' --epoch=' . $options['epoch']
                 . ($options['cold'] ? ' --cold' : '') . ($options['everyanswer'] ? ' --everyanswer' : '')
                 . ($options['hostend'] ? ' --hostend' : '') . ($options['notimelimit'] ? ' --notimelimit' : '')
                 . ' --json=' . escapeshellarg($out);
@@ -407,13 +410,23 @@ if ($options['worker'] >= 0) {
             $spans = [];
             $spanbytes = [];
             $cachebytes = null;
+            $feedbackcache = [];
             foreach (timeline::get_spans() as $span) {
                 // Issue #177 (re-audit 02.12.2026): the bytes of the progress in the session cache (--spanbytes only).
                 if (isset($span['meta']['cache_bytes'])) {
                     $cachebytes = max((int) $cachebytes, (int) $span['meta']['cache_bytes']);
                 }
                 // The encodings of the stored data lie deeper; they are taken by name (issue #168, re-audit 22.11.2026).
-                $deep = in_array($span['name'], ['progress:json_encode', 'feedback:json_encode'], true);
+                // Issue #168 AK08 (Abschlussauftrag 04.12.2026): every part of the feedback update, at any depth.
+                $deep = in_array($span['name'], ['progress:json_encode', 'feedback:json_encode'], true)
+                    || str_starts_with($span['name'], 'feedback:') || $span['name'] === 'progress:cache';
+                if ($span['name'] === 'feedback:cache') {
+                    foreach (['cachebytes', 'cacheobjects', 'progressbytes'] as $note) {
+                        if (isset($span['meta'][$note])) {
+                            $feedbackcache[$note] = (int) $span['meta'][$note];
+                        }
+                    }
+                }
                 if ((($span['depth'] ?? 0) <= 2 || $deep) && $span['ms'] !== null) {
                     $spans[$span['name']] = ($spans[$span['name']] ?? 0) + (float) $span['ms'];
                 }
@@ -465,6 +478,8 @@ if ($options['worker'] >= 0) {
             $headbytes = $head ? (int) $head->jsonbytes + (int) $head->settingsbytes : 0;
             $step = [
                 'attempt' => $number, 'n' => $i + 1, 'wallms' => round($wall, 2), 'cpums' => round($cpu, 2),
+                'worker' => (int) $options['worker'],
+                'atms' => (float) $options['epoch'] > 0 ? round(($start - (float) $options['epoch']) * 1000, 1) : null,
                 'sqlms' => round($sql, 2), 'waitms' => round(max(0, $wall - $cpu - $sql), 2),
                 'queries' => $DB->perf_get_queries() - $queries, 'writes' => $DB->perf_get_writes() - $writes,
                 'peerqueries' => local_catquiz_benchmark_peers() - $peer,
@@ -475,7 +490,7 @@ if ($options['worker'] >= 0) {
                 'events' => (int) $events['n'], 'eventtextbytes' => (int) $events['textbytes'],
                 'debugbytes' => $row ? (int) $row->debugbytes : 0,
                 'walbytes' => $walbefore !== null && $walafter !== null ? $walafter - $walbefore : null,
-                'cachebytes' => $cachebytes,
+                'cachebytes' => $cachebytes, 'feedbackcache' => $feedbackcache,
                 'qid' => (int) ($result[0] ?? 0), 'spans' => array_map(fn($ms) => round($ms, 2), $spans),
             ];
             if ($probe !== null) {
@@ -578,7 +593,11 @@ if ($options['worker'] >= 0) {
             $difficulty = $parameters ? (float) $parameters->difficulty : 0.0;
             $right = mt_rand(0, 1000) / 1000 < 1 / (1 + exp(-$discrimination * ($trueability - $difficulty)));
             $quba->process_action($slot, ['answer' => $right ? $correct : ($correct >= 1 ? $correct - 1 : $correct + 1)]);
-            $quba->finish_all_questions(time());
+            // Issue #177 (AK2/DoD6): finish only the question just answered, as the host does since 2026120101
+            // (mod_adaptivequiz #29, cat_session::process_response). finish_all_questions() marks every question attempt
+            // as modified and the save then writes each of them again - one UPDATE per slot, a write volume growing with
+            // the length of the attempt that no real request has and that the database-wide WAL/redo figures counted.
+            $quba->finish_question($slot, time());
             (new question_answer_evaluation($quba))->perform($slot);
             question_engine::save_questions_usage_by_activity($quba);
             $attemptrecord = $attemptobject->get_attempt();

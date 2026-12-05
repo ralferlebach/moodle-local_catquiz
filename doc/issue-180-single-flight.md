@@ -86,8 +86,12 @@ alle rot, siehe Nachweise. Der Zahntest der Revisions-Token wird über `pool_rev
 rot. Ohne diesen Haken traf ihn der Wettlauf nur manchmal (rot auf 5.1, grün auf 4.5 im ersten Durchgang).
 
 **Was die Tests nicht zeigen:**
-- Andere geteilte Stores als den Datei-Cache: Redis und Memcached gibt es hier nicht. Die Sperre hängt nicht am Store,
-  der zweite Blick in den Cache und die Revisionsprüfung schon.
+- Memcached (nicht im Kern) und APCu (je Server, für geteilte Pools nicht empfohlen). **Redis** läuft seit
+  04.12.2026 (Abschlussauftrag, #180 DoD1): eigene CI-Zelle `cache: redis` je Linie; Moodles Test-Schalter legen
+  alle Anwendungs-Caches der Test-Site in Redis, `pool_single_flight_test` und `pool_revision_test` laufen dort mit
+  eigener Pflichtliste. `test_the_processes_meet_the_store_of_the_site` macht eine Zelle rot, die still auf den
+  Datei-Store fiele. Dafür bauen die geforkten Prozesse jetzt auch die Cache-Fabrik neu auf (eine geerbte
+  Redis-Verbindung vermischte die Antworten).
 - Last mit 2500er-Pool und Laufzeiten wie auf CLARA (DoD3).
 - Die Goldens aller sechs Strategien (DoD2). Die Auswahl ist unverändert, weil die SQL und der Pool gleich sind; die
   vorhandenen Golden-Tests (`cold_warm_selection_test`) laufen als Regression.

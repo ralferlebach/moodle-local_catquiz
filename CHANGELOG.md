@@ -1,5 +1,64 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120500, 05.12.2026; Abschlussauftrag vom 04.12.2026)
+
+- **#180 DoD1 – Redis-Variante der deterministischen Pool-Tests:** Redis gilt als unterstützter Shared Store
+  (`doc/issue-179-cache-wettlauf.md` §4.1), wurde aber nie ausgeführt. Neue CI-Zelle `cache: redis` (Moodle 5.1/PHP 8.3/PG
+  bzw. 4.5/PHP 8.3/PG): Moodles Test-Schalter `TEST_CACHE_USING_APPLICATION_STORE`/`TEST_CACHESTORE_REDIS_TESTSERVERS`
+  legen alle Anwendungs-Caches der Test-Site in Redis. Dort laufen `pool_single_flight_test` und `pool_revision_test`
+  (2/30 Prozesse, zwei Wellen, Loaderfehler, Revisionswechsel, mehrere Scopes, Reader/Writer, Eviction) mit eigener
+  Pflichtliste `.github/ci-required-tests-redis.txt`.
+- **Testgerüst:** Die geforkten Prozesse von `concurrent_processes.php` bauen jetzt auch die Cache-Fabrik neu auf, so
+  wie sie die Datenbank neu verbinden. Mit Redis teilten Eltern- und Kindprozesse sonst eine Socket-Verbindung und
+  vermischten die Antworten (`RedisException: protocol error`). Zahn: mit dem alten Fixture auf Redis 7 Fehlschläge und
+  1 Error. Auf dem Datei-Store ändert sich nichts (alle 62 Tests der Fixture-Nutzer grün auf 4.5/5.1, PG/MariaDB).
+- **Neuer Test** `pool_single_flight_test::test_the_processes_meet_the_store_of_the_site`: Eltern- und Kindprozesse
+  nutzen denselben Store; mit `CATQUIZ_EXPECT_CACHESTORE` genau diesen. Eine Redis-Zelle, die still auf den
+  Datei-Store fiele, wird rot. Pflicht in allen Zellen.
+- **#168 AK08 – kausale Zerlegung und Korrektur:** Neue Unterspans in `attemptfeedback::update_feedbackdata()`
+  (`feedback:load`, `feedback:generators`, `feedback:add_default_data`, `feedback:cache`; nur bei eingeschaltetem Trace
+  wirksam), Notizen zu Bytes und Objekten des Sitzungs-Cache-Eintrags. `cli/benchmark_attempts.php` nimmt die
+  Feedback-Spans jetzt in jeder Tiefe auf; vorher fielen sie unter die Tiefengrenze und standen in C1 als 0.
+  - Ergebnis (5.1/PG, 625 Antworten, Seed 4): Die Generatoren sind längenunabhängig (0,15–0,24 ms je Antwort). Der
+    längenabhängige Teil war das Schreiben und Lesen des Feedback-Eintrags im Sitzungs-Cache: 325 ms je 1.000
+    Antworten. Der Eintrag bestand zu 98 % aus einer **serialisierten Kopie des Progress** (+2,6 KB und +1 Objekt je
+    Antwort), obwohl der Progress einen eigenen Cache hat und die Kopie im Aktualisierungspfad sofort durch das aktuelle
+    Objekt ersetzt wurde.
+  - Korrektur: `save_to_cache()` speichert den Progress nicht mehr mit; `load_from_cache()` setzt dort, wo der Eintrag
+    einen hatte, das Progress-Objekt des Versuchs ein (gleiche Zahl gespielter Fragen). Leser sehen weiter einen
+    Progress. Nachher: Eintrag konstant 26 KB und 56 Objekte; `update_attemptfeedback` im Fenster 451–625 von 179,6 auf
+    28,9 ms; Steigung 325 → 46 ms je 1.000 (der Rest ist das Laden des Progress selbst, #177 AK13).
+  - Test `feedback_snapshot_retention_test::test_the_snapshot_holds_no_copy_of_the_progress`. Zahn: mit dem alten Code
+    rot, weil er den Progress in den Sitzungs-Cache serialisiert.
+- **Doku:** `doc/issue-177-nachweise.md` §7: „Mehrfachslots nicht eigens getestet“ war seit 27.11. überholt (Tests
+  `progress_events_test`, `history_completion_test`, `administration_history_test`). `doc/issue-179-cache-wettlauf.md`
+  §6.1: Grenze von `asyncpurge` unter 4.5 (zwei Purges in derselben Sekunde). `doc/issue-180-single-flight.md`: Redis
+  jetzt ausgeführt.
+- **Gemeinsamer Versuchs-Trace mit Golden** (AP3; #29 DoD02, #161 AK11/DoD7, #177 AK4/DoD3/DoD10): neuer Test
+  `tests/local/attempt/attempt_trace_golden_test.php`, Golden `tests/fixtures/attempt_trace_golden.json`, Doku
+  `doc/attempt-trace-golden.md`. Ein Versuch läuft durch die Engine und endet über den Host. Festgehalten werden:
+  - geordnete Aufrufe und Eingabe der Schätzung je Request,
+  - Fähigkeiten, Frage und Pilot,
+  - Fraction und QUBA-Records,
+  - ein wiederholter Slot,
+  - die Ereignisse mit Parameterversion und Schätzungen (θ/SE/N je Skala),
+  - Ergebnis, Zeilen, Snapshot mit Graph, Note und Abschluss.
+
+  Es gibt zwei Versuche, mit und ohne Pilotfragen, jeweils zusätzlich mit Eviction der Caches mitten im Versuch.
+  Dasselbe Golden gilt in beiden Linien (4.5 PG, 5.1 PG und MariaDB).
+- **Korrektur nach Eviction** (#177 DoD10, gefunden durch den Trace): `progress` lädt die gespeicherten Schätzungen
+  typgleich ein und übernimmt ihre Standardfehler. Vorher galt nach einer Eviction des Caches jede Skala mit ganzzahligem
+  Wert als geändert und wurde erneut gespeichert. Eine Pilotantwort danach speicherte die Standardfehler als unbekannt.
+  Fähigkeiten, Fragen und Ergebnis waren nicht betroffen. Zahn: Ohne die Korrektur sind die Eviction-Fälle rot.
+- **#168 DoD6 – Golden des Feedbacks EN/DE:** `historical_feedback_cleanup_test` vergleicht live, final und historisch
+  gegen das Golden, nicht mehr nur Englisch gegen Deutsch. Der Zeitstempel im Namen automatischer CAT-Kontexte zählt
+  nicht als Wert.
+- **Benchmark** (#177 AK2/DoD6): Der Antwortpfad beendet nur noch die beantwortete Frage, wie der Host seit 2026120101.
+  `finish_all_questions()` hatte jeden Slot erneut geschrieben, also k + 4 Schreibvorgänge im Schritt k. Daraus stammen
+  rund 90 % des physischen Redo-Wachstums der C1-Messung. Das Plugin war daran nicht beteiligt.
+- **Pflichtliste:** Die neuen Tests sind Pflicht in allen Zellen.
+- **CI-Partner-Pins** auf die aktuellen Adapter-Versionen.
+
 ## 1.3.2 (2026120402, 04.12.2026; Nacharbeitsauftrag vom 04.12.2026)
 
 - **#180 AK2, Teilschreiben:** neuer Grenztest

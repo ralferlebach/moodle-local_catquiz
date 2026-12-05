@@ -41,6 +41,7 @@ cancel_expired_attempts_policy_test::test_a_failure_in_the_closure_leaves_the_at
 context_item_pool_test::test_the_count_of_unusable_items_reads_the_reference_of_the_pool  # #157 count of unusable items
 pool_single_flight_test              # #180, #179 one loader per pool, real processes on the shared store (audit 30.11.2026)
 pool_single_flight_test::test_a_cold_miss_of_many_processes_loads_once  # #180 AK1, 2 and 30 processes
+pool_single_flight_test::test_the_processes_meet_the_store_of_the_site  # #180 DoD1 processes meet the shared store
 pool_single_flight_test::test_two_expiry_waves_load_once_each  # #180 DoD1 two expiry waves
 pool_single_flight_test::test_a_reader_of_an_old_revision_while_a_writer_changes_the_pool  # #179 DoD1
 pool_single_flight_test::test_the_shared_pool_holds_nothing_of_a_person  # #179 DoD1, #180 AK3 isolation, always checked
@@ -71,5 +72,8 @@ pool_revision_test::test_a_scope_keeps_its_budget_in_bytes  # #179 budget of a s
 pool_revision_test::test_a_store_failing_with_an_error_loses_no_change  # #180 AK2 store error while writing the revisions
 pool_revision_test::test_a_change_the_store_takes_only_in_part_is_written_again  # #180 AK2 partial write of the revisions
 standard_error_trace_test            # #163 DoD3 golden of the standard error per step, history path
+attempt_trace_golden_test            # Abschlussauftrag 04.12.2026 AP3: shared call/input trace golden (#29 DoD02, #161 AK11/DoD7, #177 AK4/DoD3/DoD10)
+historical_feedback_cleanup_test::test_the_feedback_reads_the_same_in_english_and_german  # #168 DoD6 EN/DE golden
+feedback_snapshot_retention_test::test_the_snapshot_holds_no_copy_of_the_progress  # #168 AK08 session cache entry
 global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON
 catquiz_ready_for_attempt_test::test_an_item_in_another_context_is_not_enough  # #157 readiness in the context of the scale
