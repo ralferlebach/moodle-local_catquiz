@@ -874,6 +874,56 @@ final class progress_events_test extends advanced_testcase {
     }
 
     /**
+     * The host hands a question answered before out again instead of the one named last; the request after that answer
+     * finds the named question unanswered and hands it out again (a reload for the strategy, which ends before its save).
+     * Decision 8 of #177: the later answer is logged as its own event, once - also when the request is repeated or the
+     * cache is gone - and the first answer still counts. RED before (Nacharbeitsauftrag 05.12.2026, P0): the later answer
+     * was taken in in memory only and lost with the request; no event, attempt_trace_golden_test showed it.
+     */
+    public function test_a_later_answer_on_the_path_of_a_reload_is_logged_once(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->attempt(3);
+        $progress = $this->load();
+        $this->answer($progress, 1, true);
+        $abilities = $progress->get_abilities();
+        // Question 2 is named and handed out; the host shows question 1 again instead, and it is answered wrong.
+        $progress->add_playedquestion($this->question(2))->save();
+        $slot = $this->quba->add_question(\question_bank::load_question($this->questions[1]));
+        $this->quba->start_question($slot);
+        $this->quba->process_action($slot, ['answer' => 0, '-submit' => 1]);
+        $this->quba->finish_question($slot);
+        \question_engine::save_questions_usage_by_activity($this->quba);
+
+        $later = fn() => $DB->count_records(
+            'local_catquiz_progress_steps',
+            ['catattemptid' => $this->catattemptid, 'eventtype' => progress::EVENT_LATER]
+        );
+        // The request: the loader takes the responses in; the named question is unanswered, so the strategy hands it
+        // out again and stores what it took in. Then the same request again, and once more without the cache.
+        foreach (['request' => true, 'repeated request' => false, 'request without the cache' => false] as $case => $stores) {
+            if ($case === 'request without the cache') {
+                $this->forget();
+            }
+            $progress = $this->load();
+            $this->assertTrue($progress->page_was_reloaded(), "$case: a reload for the strategy.");
+            $progress->update_cached_responses();
+            $this->assertSame($stores, $progress->save_later_responses_of_a_reload(), $case);
+            $this->assertSame(1, $later(), "$case: the later answer, logged once.");
+            $this->forget();
+            $progress = $this->load();
+            $this->assertSame([(string) $this->questions[1]], array_map('strval', array_keys($progress->get_responses())), $case);
+            $first = $progress->get_responses()[$this->questions[1]];
+            $this->assertEquals(1.0, (float) $first['fraction'], "$case: the first counts.");
+            $this->assertSame($slot, (int) $progress->get_later_responses()[0]['slot'], $case);
+            $this->assertSame($this->step_of($slot), (int) $progress->get_later_responses()[0]['id'], "$case: by its step.");
+            $this->assertSame($abilities, $progress->get_abilities(), "$case: no estimate moves.");
+            $this->assertSame(1, $progress->get_num_answered_questions(), $case);
+            $this->assertSame((string) $this->questions[2], (string) $progress->get_last_question()->id, "$case: still named.");
+        }
+    }
+
+    /**
      * A later step of the same slot - a manual grade of the answer - is logged with its step and does not change the
      * answer that counts; the same step taken in twice (a second submit, a reload, a second request after a crash
      * before the save of the CAT attempt) is one event. RED before: the changed step was not recorded at all.

@@ -153,6 +153,9 @@ class updatepersonability extends preselect_task {
      */
     private array $flippedresponses;
 
+    /** @var callable|null Probe of the calls of the estimator; set by tests only (#161 AK11/DoD7). */
+    private static $estimatorprobe = null;
+
     /**
      * Helper function to set the context.
      *
@@ -256,7 +259,9 @@ class updatepersonability extends preselect_task {
         }
 
         try {
-            $updatedability = catcalc::estimate_person_ability(
+            $updatedability = $this->estimate(
+                'scale',
+                $catscaleid,
                 $this->arrayresponses,
                 $this->get_item_param_list($catscaleid),
                 $startvalue,
@@ -340,7 +345,9 @@ class updatepersonability extends preselect_task {
                     continue;
                 }
                 $startvalue = $this->context['person_ability'][$scale] ?? $this->parentability;
-                $ability = catcalc::estimate_person_ability(
+                $ability = $this->estimate(
+                    'subscale',
+                    (int) $scale,
                     $arrayresponsesforscale,
                     $itemparamlist,
                     $startvalue,
@@ -370,6 +377,84 @@ class updatepersonability extends preselect_task {
         }
 
         return $context;
+    }
+
+    /**
+     * Calls the estimator, unchanged - the same arguments in the same order - and shows the call to a probe a test set
+     * (#161 AK11/DoD7, Nacharbeitsauftrag 05.12.2026): the ordered responses with their item parameters (version,
+     * model, values), start value, prior (mean, standard deviation), bounds, the purpose and the result. Without a
+     * probe, which is the case outside tests, it adds nothing to the call.
+     *
+     * @param string $purpose 'scale' (the scale updated), 'subscale' (a subscale with too few diverse answers) or
+     *      'alternative' (the estimate with one flipped extreme response, maybe_change_to_alternative_ability())
+     * @param int $scaleid
+     * @param mixed $responses As catcalc::estimate_person_ability() takes them.
+     * @param model_item_param_list $items
+     * @param mixed $startvalue
+     * @param mixed $mean
+     * @param mixed $sd
+     * @param mixed $lower
+     * @param mixed $upper
+     * @param bool $usetrfactor
+     * @return float
+     */
+    private function estimate(
+        string $purpose,
+        int $scaleid,
+        $responses,
+        model_item_param_list $items,
+        $startvalue,
+        $mean,
+        $sd,
+        $lower,
+        $upper,
+        bool $usetrfactor
+    ): float {
+        $ability = catcalc::estimate_person_ability($responses, $items, $startvalue, $mean, $sd, $lower, $upper, $usetrfactor);
+        if (self::$estimatorprobe !== null) {
+            $given = [];
+            foreach ($responses as $itemid => $response) {
+                $item = $items[$itemid];
+                $given[] = [
+                    'item' => (string) $itemid,
+                    'response' => is_object($response) && method_exists($response, 'get_response')
+                        ? (float) $response->get_response() : $response,
+                    'paramid' => $item ? $item->get_id() : null,
+                    'model' => $item ? $item->get_model_name() : null,
+                    'params' => $item ? $item->get_params_array() : null,
+                    'status' => $item ? (function () use ($item) {
+                        try {
+                            return $item->get_status();
+                        } catch (\Throwable $e) {
+                            return null;
+                        }
+                    })() : null,
+                ];
+            }
+            (self::$estimatorprobe)([
+                'purpose' => $purpose,
+                'scaleid' => $scaleid,
+                'responses' => $given,
+                'items' => count($items),
+                'start' => $startvalue,
+                'mean' => $mean,
+                'sd' => $sd,
+                'lower' => $lower,
+                'upper' => $upper,
+                'trfactor' => $usetrfactor,
+                'result' => $ability,
+            ]);
+        }
+        return $ability;
+    }
+
+    /**
+     * A probe of the calls of the estimator (estimate()); tests only. Null switches it off.
+     *
+     * @param callable|null $probe Gets one array per call.
+     */
+    public static function set_estimator_probe(?callable $probe): void {
+        self::$estimatorprobe = $probe;
     }
 
     /**
@@ -704,7 +789,9 @@ class updatepersonability extends preselect_task {
             $items[$targetid] = $probe;
         }
 
-        $alternativeability = catcalc::estimate_person_ability(
+        $alternativeability = $this->estimate(
+            'alternative',
+            $scaleid,
             $flippedresponses,
             $items,
             $startvalue,

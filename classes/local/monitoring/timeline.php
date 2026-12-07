@@ -97,6 +97,18 @@ final class timeline {
     private static $errorsource = null;
 
     /**
+     * Start of the logical request (microtime) in a process that serves more than one - a CLI worker writes a trace per
+     * request with flush() and starts the next with reset(). Null: the process is the request (HTTP), measured from
+     * $_SERVER['REQUEST_TIME_FLOAT'] as before, bootstrap included (#161 AK09/AK10, Nacharbeitsauftrag 05.12.2026 §4b).
+     *
+     * @var float|null
+     */
+    private static ?float $requestbase = null;
+
+    /** @var int Queries of the process before the logical request began; 0 for a request of its own process. */
+    private static int $queriesbase = 0;
+
+    /**
      * Issue #177 (re-audit 27.11.2026, AK12): a probe of the bytes the database wrote so far (write-ahead or redo log),
      * set by a measurement (cli/benchmark_attempts.php --spanbytes). Each span then carries 'dbbytes'. Null: off.
      *
@@ -119,7 +131,8 @@ final class timeline {
     /**
      * Forgets everything recorded in this request and the cached switch.
      *
-     * For tests and for the request end; nothing else needs it.
+     * For tests and for the request end; nothing else needs it. What comes after it in the same process is a new logical
+     * request: its time and its queries count from here (begin_logical_request()).
      */
     public static function reset(): void {
         self::$enabled = null;
@@ -129,6 +142,18 @@ final class timeline {
         self::$kind = null;
         self::$questionnumber = null;
         self::$requestid = null;
+        self::begin_logical_request();
+    }
+
+    /**
+     * The baseline of the next logical request in this process: now, and the queries made so far (§4b of 05.12.2026).
+     * Before it, a trace written by a long process carried the totals of the process - every second request held the
+     * time and the queries of all before it.
+     */
+    private static function begin_logical_request(): void {
+        global $DB;
+        self::$requestbase = microtime(true);
+        self::$queriesbase = isset($DB) && method_exists($DB, 'perf_get_queries') ? (int) $DB->perf_get_queries() : 0;
     }
 
     /**
@@ -381,12 +406,16 @@ final class timeline {
         $hostsummary = [];
         $hostclass = self::HOST_TIMING;
         if (class_exists($hostclass)) {
+            // The host measures from $_SERVER['REQUEST_TIME_FLOAT']; in a process of several logical requests its offsets
+            // move to the start of this one, the time base of CATquiz's spans (§4b of 05.12.2026).
+            $shift = self::$requestbase !== null && isset($_SERVER['REQUEST_TIME_FLOAT'])
+                ? (self::$requestbase - (float) $_SERVER['REQUEST_TIME_FLOAT']) * 1000 : 0.0;
             foreach ($hostclass::get_spans() as $span) {
                 self::add(
                     'host:' . $span['name'],
                     // A span the host did not end has no duration; 0 ms would hide it (adapter #6).
                     isset($span['ms']) ? (float) $span['ms'] : null,
-                    isset($span['offsetms']) ? (float) $span['offsetms'] : null,
+                    isset($span['offsetms']) ? round((float) $span['offsetms'] - $shift, 3) : null,
                     (int) ($span['depth'] ?? 0),
                     (array) ($span['meta'] ?? [])
                 );
@@ -442,6 +471,9 @@ final class timeline {
             // A diagnosis must never cost the attempt anything.
             debugging('local_catquiz: the attempt trace could not be written: ' . $e->getMessage(), DEBUG_DEVELOPER);
             return null;
+        } finally {
+            // The write of this trace is not a query of the next logical request.
+            self::begin_logical_request();
         }
     }
 
@@ -539,11 +571,15 @@ final class timeline {
     }
 
     /**
-     * Milliseconds since the start of the request - the time axis the host uses too.
+     * Milliseconds since the start of the request - the time axis the host uses too. In a process of several logical
+     * requests (after reset()), since the start of the logical request; flush() moves the host's spans to it.
      *
      * @return float|null
      */
     public static function offsetms(): ?float {
+        if (self::$requestbase !== null) {
+            return round((microtime(true) - self::$requestbase) * 1000, 3);
+        }
         if (!isset($_SERVER['REQUEST_TIME_FLOAT'])) {
             return null;
         }
@@ -551,13 +587,13 @@ final class timeline {
     }
 
     /**
-     * Database queries of this request so far.
+     * Database queries of this request so far - of the logical request in a process of several (after reset()).
      *
      * @return int
      */
     private static function queries(): int {
         global $DB;
-        return method_exists($DB, 'perf_get_queries') ? (int) $DB->perf_get_queries() : 0;
+        return method_exists($DB, 'perf_get_queries') ? (int) $DB->perf_get_queries() - self::$queriesbase : 0;
     }
 
     /**

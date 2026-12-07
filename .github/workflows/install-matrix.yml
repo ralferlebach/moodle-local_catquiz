@@ -12,6 +12,10 @@
 #
 # Plain Moodle CLI (admin/cli/install.php, admin/cli/upgrade.php), no moodle-plugin-ci: the point is what an
 # administrator sees. Manual runs can pin the refs of all three plugins.
+#
+# Only manual (operator order of 05.12.2026, #177): no push, pull request or schedule starts it, and no other workflow
+# calls it. Start it for a relevant upgrade or release with the refs (best: commit SHAs) of the state to be accepted.
+# The regular CI (Moodle Plugin CI Dev) keeps running on every push.
 ##############################################################################
 
 name: Install and upgrade matrix
@@ -47,14 +51,6 @@ on:
         description: 'A mod_adaptivequiz below the version line 1.3 depends on'
         required: false
         default: 'v-3.0~20'
-  push:
-    branches:
-      - main
-      - migration-zu-moodle-5.x
-    paths:
-      - 'version.php'
-      - 'catmodel/*/version.php'
-      - '.github/workflows/install-matrix.yml'
 
 jobs:
   install:
@@ -167,13 +163,13 @@ jobs:
         if: ${{ matrix.upgrade }}
         shell: bash
         env:
-          # A manual run names its refs: no waiting, a wrong order fails at once.
-          AWAIT_PINNED: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+          # Every run is manual and names its refs: no waiting for a later push, a wrong order fails at once.
+          AWAIT_PINNED: '1'
         run: |
           # Moodle refuses to go back to a lower version, and with an equal one it skips the upgrade steps of the
-          # newer line. Each plugin of line 1.3 must therefore carry a higher version than its line-1.2 twin. The
-          # lines are pushed one after the other: when line 1.2 comes first, this run waits up to 15 minutes for the
-          # push of line 1.3 (re-audit of 22.11.2026, run 44) and fails with a plain message after that.
+          # newer line. Each plugin of line 1.3 must therefore carry a higher version than its line-1.2 twin. A run
+          # started by a push used to wait up to 15 minutes for the push of the other line (re-audit of 22.11.2026,
+          # run 44); since the workflow is manual only, it checks the named refs at once (AWAIT_PINNED).
           set -euo pipefail
           # The script of the pushed commit: line 1.3 may still be the state of the previous delivery, and it is
           # checked out again while waiting - so the script is copied away first.
