@@ -296,6 +296,7 @@ abstract class strategy {
         // that we should display again after a page reload.
         $checkbreakres = timeline::span('strategy:check_break', fn() => $this->check_break());
         if ($checkbreakres->unwrap()) {
+            $this->progress->save_later_responses_of_a_reload();
             $this->persist_stage_counts();
 
             return $checkbreakres;
@@ -303,6 +304,7 @@ abstract class strategy {
 
         $res = timeline::span('strategy:check_page_reload', fn() => $this->check_page_reload());
         if ($res->unwrap()) {
+            $this->progress->save_later_responses_of_a_reload();
             $this->persist_stage_counts();
 
             return $res;

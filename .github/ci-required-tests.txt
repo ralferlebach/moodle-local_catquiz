@@ -75,4 +75,8 @@ standard_error_trace_test            # #163 DoD3 golden of the standard error pe
 attempt_trace_golden_test            # Abschlussauftrag 04.12.2026 AP3: shared call/input trace golden (#29 DoD02, #161 AK11/DoD7, #177 AK4/DoD3/DoD10)
 historical_feedback_cleanup_test::test_the_feedback_reads_the_same_in_english_and_german  # #168 DoD6 EN/DE golden
 feedback_snapshot_retention_test::test_the_snapshot_holds_no_copy_of_the_progress  # #168 AK08 session cache entry
+progress_events_test::test_a_later_answer_on_the_path_of_a_reload_is_logged_once  # #177 AK3/DoD2, decision 8 (07.12.2026)
+timeline_test::test_a_second_request_of_the_same_process_holds_only_its_own_time_and_queries  # #161 AK09/AK10 §4b
+timeline_test::test_a_request_of_its_own_process_is_measured_from_its_start  # §4b: HTTP semantics kept
+attempt_trace_golden_test::test_the_estimator_calls_of_every_strategy  # #161 AK11/DoD7: all strategies
 global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON

@@ -25,6 +25,7 @@ use local_catquiz\catscale;
 use local_catquiz\importer\testitemimporter;
 use local_catquiz\local\monitoring\timeline;
 use local_catquiz\local\question\question_answer_evaluation;
+use local_catquiz\teststrategy\preselect_task\updatepersonability;
 use local_catquiz\teststrategy\progress;
 use local_catquiz\testenvironment;
 use mod_adaptivequiz\local\attempt;
@@ -77,6 +78,9 @@ require_once($CFG->dirroot . '/local/catquiz/lib.php');
 final class attempt_trace_golden_test extends advanced_testcase {
     /** @var string The golden of the trace. */
     private const GOLDEN = __DIR__ . '/../../fixtures/attempt_trace_golden.json';
+
+    /** @var string The golden of the calls of the estimator of the other strategies (one line per strategy). */
+    private const ESTIMATOR_GOLDEN = __DIR__ . '/../../fixtures/estimator_calls_golden.json';
 
     /** @var int The step whose question the host administers a second time, right after its answer. */
     private const REPEATED = 3;
@@ -134,6 +138,18 @@ final class attempt_trace_golden_test extends advanced_testcase {
             (object) ['delimiter_name' => 'semicolon', 'encoding' => null, 'dateparseformat' => null],
             file_get_contents(__DIR__ . '/../../fixtures/simulation.csv')
         );
+        // PostgreSQL plans the query of the pool from the statistics of the tables. In a test database they can stem
+        // from a moment the tables were empty (the reset between tests); with them the planner nests every join, and
+        // one load of the pool ran for minutes on 4.5 (07.12.2026). A site has statistics of its data: so has the test.
+        if ($DB->get_dbfamily() === 'postgres') {
+            $tables = [
+                'question', 'question_versions', 'question_bank_entries', 'question_categories', 'local_catquiz_items',
+                'local_catquiz_itemparams', 'local_catquiz_catscales',
+            ];
+            foreach ($tables as $table) {
+                $DB->execute('ANALYZE {' . $table . '}');
+            }
+        }
         $root = $DB->get_record('local_catquiz_catscales', ['parentid' => 0], '*', MUST_EXIST);
         $root->minscalevalue = -10.0;
         $root->maxscalevalue = 10.0;
@@ -191,6 +207,8 @@ final class attempt_trace_golden_test extends advanced_testcase {
             $this->assertNotSame($expected['steps'][self::EVICTED]['calls'], $calls, 'The evicted entries are loaded again.');
             $trace['steps'][self::EVICTED]['calls'] = $expected['steps'][self::EVICTED]['calls'];
         }
+        // Decision 8 of #177 first, so that a golden cannot hold its breach (Nacharbeitsauftrag 05.12.2026, P0).
+        $this->assert_later_answer_is_logged_once($trace);
         $this->assert_same_trace($expected, $trace, '');
 
         // What the trace has to show at all, so a golden of a broken attempt cannot pass.
@@ -206,10 +224,7 @@ final class attempt_trace_golden_test extends advanced_testcase {
         $this->assertSame($steps[self::REPEATED + 1]['abilities'], $after['abilities'], 'The later answer moves no ability.');
         $named = $steps[self::REPEATED + 1]['question'];
         $this->assertSame($named, $after['question'], 'The question named and not answered comes again.');
-        // The later answer stays in the question usage, its slot graded. The engine takes the request for a reload of the
-        // question it named: it neither counts the later answer nor logs it as a later event (doc/attempt-trace-golden.md).
         $this->assertContains([$repeated['slot'], $repeated['fraction'] ? 'gradedright' : 'gradedwrong', 3], $after['usage']);
-        $this->assertSame([], $after['later']);
         $this->assertNotEmpty($trace['end']['rows'], 'Result rows.');
         $this->assertSame(1, $trace['end']['result']['resultvalid'], 'A valid result.');
         $this->assertEqualsWithDelta($trace['end']['result']['resultpercent'], $trace['end']['grade'], 1e-5, 'Its grade.');
@@ -220,6 +235,98 @@ final class attempt_trace_golden_test extends advanced_testcase {
         } else {
             $this->assertEmpty($pilots, 'No pilot question.');
         }
+    }
+
+    /**
+     * Decision 8 of #177: the first answer to a question counts; a later one is logged as an event of its own, once, and
+     * moves nothing. Here the host hands the question of step REPEATED out again instead of the one named next, and the
+     * request after that answer hands the named question out again (a reload for the engine).
+     *
+     * @param array $trace
+     */
+    private function assert_later_answer_is_logged_once(array $trace): void {
+        $steps = $trace['steps'];
+        $first = $steps[self::REPEATED];
+        $repeated = $steps[self::REPEATED + 1]['repeated'];
+        $later = [$repeated['question'], $repeated['slot'], $repeated['fraction']];
+        foreach (array_slice($steps, 0, self::REPEATED + 2) as $index => $step) {
+            $this->assertSame([], $step['later'], "No later answer before it was given (request $index).");
+        }
+        foreach (array_slice($steps, self::REPEATED + 2, null, true) as $index => $step) {
+            if (!isset($step['question'])) {
+                // The last request ends the attempt; it names no question and the trace keeps only what it read.
+                continue;
+            }
+            $this->assertSame([$later], $step['later'], "The later answer, logged once (request $index).");
+            $this->assertContains([$first['question'], $first['fraction']], $step['input'], "Its first answer counts ($index).");
+            $this->assertNotContains([$repeated['question'], $repeated['fraction']], $step['input'], "The later one not ($index).");
+        }
+        if ($trace['end']['events']) {
+            $events = array_values(array_filter(
+                $trace['end']['events'],
+                fn($event) => $event['item'] === $repeated['question'] && in_array($event['type'], ['answer', 'later'], true)
+            ));
+            $this->assertSame(['answer', 'later'], array_column($events, 'type'), 'One answer and one later event of it.');
+            $this->assertSame([$first['fraction'], $repeated['fraction']], array_column($events, 'fraction'));
+            $this->assertSame($repeated['slot'], $events[1]['slot'], 'The later event names the slot of its answer.');
+            $this->assertSame([], $events[1]['estimates'], 'The later event moves no estimate.');
+        }
+    }
+
+    /**
+     * The other strategies (#161 DoD7: the regular sequence of calls and inputs of all strategies): the same attempt,
+     * with the repeated slot, played by each.
+     *
+     * @return array
+     */
+    public static function strategies(): array {
+        return [
+            'CLASSIC' => ['CLASSIC', LOCAL_CATQUIZ_STRATEGY_CLASSIC],
+            'BALANCED' => ['BALANCED', LOCAL_CATQUIZ_STRATEGY_BALANCED],
+            'ALLSUBS' => ['ALLSUBS', LOCAL_CATQUIZ_STRATEGY_ALLSUBS],
+            'HIGHESTSUB' => ['HIGHESTSUB', LOCAL_CATQUIZ_STRATEGY_HIGHESTSUB],
+            'LOWESTSUB' => ['LOWESTSUB', LOCAL_CATQUIZ_STRATEGY_LOWESTSUB],
+            'RELSUBS' => ['RELSUBS', LOCAL_CATQUIZ_STRATEGY_RELSUBS],
+        ];
+    }
+
+    /**
+     * The calls of the estimator of every other strategy against the golden tests/fixtures/estimator_calls_golden.json:
+     * per request the question named and each call - purpose, scale, the items answered
+     * in order, start value, prior, bounds, factor of the trust region, result - and the stop. The full trace with
+     * item parameters, usage, result, grade and completion is the one of FASTEST (test_the_trace_of_the_attempt).
+     *
+     * @dataProvider strategies
+     * @param string $name
+     * @param int $strategy
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('strategies')]
+    public function test_the_estimator_calls_of_every_strategy(string $name, int $strategy): void {
+        $trace = $this->trace(false, false, $strategy);
+        $record = [];
+        foreach ($trace['steps'] as $step) {
+            $record[] = [
+                'question' => $step['question'] ?? null,
+                'estimation' => array_map(fn(array $call) => [
+                    $call['purpose'], $call['scale'], array_column($call['responses'], 0), $call['start'], $call['prior'],
+                    $call['bounds'], $call['trfactor'], $call['result'],
+                ], $step['estimation'] ?? []),
+            ];
+        }
+        $record = ['steps' => $record, 'status' => $trace['end']['status']];
+        $golden = is_readable(self::ESTIMATOR_GOLDEN) ? json_decode((string) file_get_contents(self::ESTIMATOR_GOLDEN), true) : [];
+        if (getenv('CATQUIZ_WRITE_GOLDEN')) {
+            $golden[$name] = $record;
+            ksort($golden);
+            $lines = [];
+            foreach ($golden as $strategy => $value) {
+                $lines[] = json_encode((string) $strategy) . ': ' . json_encode($value);
+            }
+            file_put_contents(self::ESTIMATOR_GOLDEN, "{\n" . implode(",\n", $lines) . "\n}\n");
+        }
+        $this->assertArrayHasKey($name, $golden, 'The golden holds this strategy.');
+        $this->assert_same_trace($golden[$name], $record, $name);
+        $this->assertNotEmpty(array_merge(...array_column($record['steps'], 'estimation')), 'The estimator was called.');
     }
 
     /**
@@ -249,9 +356,10 @@ final class attempt_trace_golden_test extends advanced_testcase {
      * Sets the test up: the scales, the strategy and, for the pilot case, every second question of a scale as pilot.
      *
      * @param bool $pilot
+     * @param int $strategy
      * @return array scale id => position (root 0, its subscales in the order of their ids)
      */
-    private function settings(bool $pilot): array {
+    private function settings(bool $pilot, int $strategy = LOCAL_CATQUIZ_STRATEGY_FASTEST): array {
         global $DB;
         $data = json_decode(file_get_contents(__DIR__ . '/../../fixtures/testenvironment.json'));
         $data->catquiz_catscales = $this->rootid;
@@ -271,7 +379,7 @@ final class attempt_trace_golden_test extends advanced_testcase {
         $data->numberoffeedbackoptionsselect = 3;
         $data->componentid = (string) $this->adaptivequiz->id;
         $data->component = 'mod_adaptivequiz';
-        $data->catquiz_selectteststrategy = LOCAL_CATQUIZ_STRATEGY_FASTEST;
+        $data->catquiz_selectteststrategy = $strategy;
         $data->maxquestionsgroup->catquiz_minquestions = 10;
         $data->maxquestionsgroup->catquiz_maxquestions = 30;
         $data->maxquestionsscalegroup->catquiz_maxquestionspersubscale = 0;
@@ -303,14 +411,22 @@ final class attempt_trace_golden_test extends advanced_testcase {
      *
      * @param bool $pilot
      * @param bool $evict
+     * @param int $strategy
      * @return array steps, end
      */
-    private function trace(bool $pilot, bool $evict): array {
+    private function trace(bool $pilot, bool $evict, int $strategy = LOCAL_CATQUIZ_STRATEGY_FASTEST): array {
         global $DB, $USER;
-        $position = $this->settings($pilot);
+        $position = $this->settings($pilot, $strategy);
         // The share of pilot questions is drawn with rand() (maybe_return_pilot): the same draws in every run.
         mt_srand(20261205);
         set_config(timeline::CONFIG, 1, 'local_catquiz');
+        // The calls of the estimator in each request, with all their arguments (#161 AK11/DoD7). Revisions without the
+        // probe record none; the trace then says so by an absent dimension.
+        $estimatorcalls = new \ArrayObject();
+        $probe = method_exists(updatepersonability::class, 'set_estimator_probe');
+        if ($probe) {
+            updatepersonability::set_estimator_probe(fn(array $call) => $estimatorcalls->append($call));
+        }
         \cache_helper::purge_all();
         catquiz_handler::prepare_attempt_caches();
         $cm = get_coursemodule_from_instance('adaptivequiz', $this->adaptivequiz->id);
@@ -335,10 +451,17 @@ final class attempt_trace_golden_test extends advanced_testcase {
             $record = $DB->get_record('adaptivequiz_attempt', ['id' => $attemptid], '*', MUST_EXIST);
             $attemptrecord = (new attempt($this->adaptivequiz, $record->userid))->get_attempt();
             $attemptrecord->questionsattempted = (int) ($attemptrecord->questionsattempted ?? 0);
+            $estimatorcalls->exchangeArray([]);
             $result = catquiz_handler::fetch_question_id((int) $this->adaptivequiz->id, 'mod_adaptivequiz', $attemptrecord);
             $step = [
                 'calls' => array_map(fn($span) => str_repeat('  ', (int) $span['depth']) . $span['name'], timeline::get_spans()),
             ];
+            if ($probe) {
+                $step['estimation'] = array_map(
+                    fn(array $call) => $this->estimator_call($call, $position),
+                    (array) $estimatorcalls
+                );
+            }
             $progress = $this->progress($attemptid);
             $step['input'] = [];
             foreach ($progress ? (array) $progress->get_responses() : [] as $questionid => $response) {
@@ -391,7 +514,52 @@ final class attempt_trace_golden_test extends advanced_testcase {
         }
         timeline::reset();
         set_config(timeline::CONFIG, 0, 'local_catquiz');
+        if ($probe) {
+            updatepersonability::set_estimator_probe(null);
+        }
         return ['steps' => $steps, 'end' => $this->end($attemptid, $status, $context, $position)];
+    }
+
+    /**
+     * One call of the estimator as the trace keeps it: purpose, scale (position), the ordered responses with their item
+     * (by name) and its parameters (version by status, model, values), the size of the item list, start value, prior,
+     * bounds, the factor of the trust region and the result.
+     *
+     * @param array $call As updatepersonability shows it to its probe.
+     * @param array $position scale id => position
+     * @return array
+     */
+    private function estimator_call(array $call, array $position): array {
+        global $DB;
+        $floats = function ($value) use (&$floats) {
+            if (is_array($value)) {
+                return array_map($floats, $value);
+            }
+            return is_numeric($value) ? (float) $value : $value;
+        };
+        $responses = [];
+        foreach ($call['responses'] as $response) {
+            $params = (array) ($response['params'] ?? []);
+            ksort($params);
+            $responses[] = [
+                (string) $DB->get_field('question', 'name', ['id' => $response['item']]),
+                $floats($response['response']),
+                $response['model'],
+                $floats($params),
+                $response['status'],
+            ];
+        }
+        return [
+            'purpose' => $call['purpose'],
+            'scale' => $position[$call['scaleid']] ?? 'other',
+            'responses' => $responses,
+            'items' => (int) $call['items'],
+            'start' => $floats($call['start']),
+            'prior' => [$floats($call['mean']), $floats($call['sd'])],
+            'bounds' => [$floats($call['lower']), $floats($call['upper'])],
+            'trfactor' => (bool) $call['trfactor'],
+            'result' => $floats($call['result']),
+        ];
     }
 
     /**
@@ -480,6 +648,7 @@ final class attempt_trace_golden_test extends advanced_testcase {
         $json = json_decode((string) $row->json, true) ?: [];
         $snapshot = [];
         foreach (['personabilities', 'se'] as $part) {
+            $snapshot[$part] = [];
             foreach ((array) ($json[$part] ?? []) as $scaleid => $value) {
                 if (isset($position[$scaleid]) && is_numeric(is_array($value) ? ($value['value'] ?? null) : $value)) {
                     $snapshot[$part][$position[$scaleid]] = (float) (is_array($value) ? $value['value'] : $value);

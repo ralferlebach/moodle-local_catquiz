@@ -205,6 +205,88 @@ final class timeline_test extends advanced_testcase {
     }
 
     /**
+     * #161 AK09/AK10 (Nacharbeitsauftrag 05.12.2026, §4b): a process that serves several logical requests one after the
+     * other - a CLI worker, cli/measure_attempt.php - writes a trace per request (flush(), reset()). Each trace holds the
+     * time and the queries of its own request, not those of the process since it started; the spans of CATquiz and of
+     * the host keep one time base. RED before: requestms and dbqueries were the totals of the process, and a second
+     * request carried the time and the queries of the first.
+     */
+    public function test_a_second_request_of_the_same_process_holds_only_its_own_time_and_queries(): void {
+        global $DB;
+        $this->resetAfterTest();
+        set_config(timeline::CONFIG, 1, 'local_catquiz');
+        $hostclass = '\\mod_adaptivequiz\\local\\request_timing';
+        $host = class_exists($hostclass);
+
+        // The first logical request: 20 queries and 300 ms.
+        timeline::attempt(21, 0);
+        for ($i = 0; $i < 20; $i++) {
+            $DB->get_field('config', 'value', ['name' => 'version']);
+        }
+        usleep(300000);
+        $first = $DB->get_record(timeline::TABLE, ['id' => timeline::flush()]);
+        timeline::reset();
+        if ($host) {
+            $hostclass::reset();
+        }
+
+        // The second one, in the same process: three queries in a span, and a span of the host.
+        $before = $DB->perf_get_queries();
+        $started = microtime(true);
+        timeline::attempt(21, 1);
+        timeline::span('strategy', function () use ($DB): void {
+            for ($i = 0; $i < 3; $i++) {
+                $DB->get_field('config', 'value', ['name' => 'release']);
+            }
+        });
+        if ($host) {
+            $hostclass::start('lock_wait');
+            $hostclass::stop('lock_wait');
+        }
+        $queries = $DB->perf_get_queries() - $before;
+        $elapsedms = (microtime(true) - $started) * 1000;
+        $second = $DB->get_record(timeline::TABLE, ['id' => timeline::flush()]);
+
+        $this->assertGreaterThanOrEqual(20, (int) $first->dbqueries);
+        $this->assertGreaterThanOrEqual(300.0, (float) $first->requestms);
+        $this->assertSame($queries, (int) $second->dbqueries, 'The queries of this request, not of the process.');
+        $this->assertLessThan(300.0, (float) $second->requestms, 'Not the time of the request before.');
+        $this->assertGreaterThanOrEqual($elapsedms, (float) $second->requestms + 1.0);
+        $spans = array_column(json_decode($second->spans, true), null, 'name');
+        $this->assertSame(3, $spans['strategy']['queries']);
+        $offsets = ['strategy' => $spans['strategy']['offsetms']];
+        if ($host) {
+            $offsets['host:lock_wait'] = $spans['host:lock_wait']['offsetms'];
+        }
+        foreach ($offsets as $name => $offset) {
+            $this->assertGreaterThanOrEqual(0.0, $offset, "$name: from the start of this request.");
+            $this->assertLessThanOrEqual((float) $second->requestms, $offset, "$name: inside this request.");
+        }
+    }
+
+    /**
+     * A request of its own process - an HTTP request - is measured as before (§4b: the normal semantics stay): from the
+     * start of the request ($_SERVER['REQUEST_TIME_FLOAT']), with the queries of the whole request, bootstrap included.
+     */
+    public function test_a_request_of_its_own_process_is_measured_from_its_start(): void {
+        global $DB;
+        $this->resetAfterTest();
+        set_config(timeline::CONFIG, 1, 'local_catquiz');
+        // As in a fresh process: no logical request began before.
+        $base = new \ReflectionProperty(timeline::class, 'requestbase');
+        $base->setValue(null, null);
+        $queriesbase = new \ReflectionProperty(timeline::class, 'queriesbase');
+        $queriesbase->setValue(null, 0);
+
+        timeline::attempt(22, 0);
+        $sincestart = (microtime(true) - (float) $_SERVER['REQUEST_TIME_FLOAT']) * 1000;
+        $queries = $DB->perf_get_queries();
+        $row = $DB->get_record(timeline::TABLE, ['id' => timeline::flush()]);
+        $this->assertGreaterThanOrEqual($sincestart, (float) $row->requestms + 0.001, 'From the start of the request.');
+        $this->assertSame($queries, (int) $row->dbqueries, 'All queries of the request.');
+    }
+
+    /**
      * Nearest-rank percentiles over the stored traces, per kind of request.
      */
     public function test_summary_gives_percentiles_per_kind(): void {

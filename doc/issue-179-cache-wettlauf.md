@@ -275,6 +275,47 @@ Ergebnis:
   `pool_revision_test` auf Redis (siehe `issue-180-single-flight.md`). Andere Stores sind nicht im vereinbarten
   Supportumfang geprüft.
 
+### 6.1a Offener 4.5-Dateicache-Vertrag – Stand 07.12.2026, Vorlage zur Betreiberentscheidung
+
+Der Betreiber hat am 05.12. entschieden: Redis bleibt optional. `asyncpurge` wird nicht automatisch Supportpflicht.
+Veraltete wissenschaftlich relevante Cachewerte werden nicht akzeptiert. AK1 bleibt offen bis zum gezielten Nachweis
+oder einer ausdrücklich freigegebenen Einschränkung.
+
+**Was genau offen ist.** Es betrifft nur 4.5 mit dem Datei-Store, unter 5.x und Redis nicht. Ursache ist der
+Kernpfad `cachestore_file::purge()` in 4.5, Zeilen 643–678:
+
+| Konfiguration | Was passieren kann | Betroffene Definitionen | wissenschaftlich relevant? |
+|---|---|---|---|
+| ohne `asyncpurge` | Ein Purge löscht Dateien, während ein anderer Prozess liest. `cachestore_file::get()` kann eine PHP-Warnung ausgeben. Das Ergebnis ist ein Fehltreffer, nie ein falscher Wert. In der Messung (§5.5) trat es nie auf. | alle Anwendungs-Caches | nein, keine falschen Daten |
+| mit `asyncpurge` | Zwei Purges derselben Definition in derselben Sekunde landen im selben Revisionsverzeichnis. Was ein Leser zwischen beiden Änderungen geschrieben hat, bleibt bis zum nächsten Cron gültig. | ereignisinvalidierte Definitionen | **ja** für `catquiz_item_params` (Parameter der Schätzung), `cattest_active_scales`, `catscales_num_items`, `catcontexts`; Pools nicht (Revisions-Token) |
+
+Ein realistischer Auslöser für das zweite Fenster: Die Kalibrierung oder eine Sammeländerung schreibt in einer
+Sekunde mehrere Änderungen, und gleichzeitig liest ein Versuch.
+
+**Im Plugin ohne Core-Patch erreichbar** ist eine gezielte Absicherung nur der wissenschaftlich relevanten Einträge
+(Vorschlag, nicht umgesetzt):
+
+- Jeder Eintrag trägt das Revisions-Token, unter dem er gelesen wurde. Ein Leser verwirft ihn, wenn das Token nicht
+  mehr gilt. Das ist dasselbe Muster wie die Pools (#180): Token vor und nach dem Laden lesen und nur bei Gleichheit
+  speichern.
+- Für `catquiz_item_params` reichen die vorhandenen Token. Jede Parameteränderung erhöht sie heute schon.
+- Für `cattest_active_scales`, `catscales_num_items` und `catcontexts` sind die Token nicht vollständig. Diese hängen
+  auch an Einstellungsänderungen, die heute kein Token erhöhen. Sie bräuchten einen eigenen Revisionsschlüssel.
+- Kosten: ein Cache-Lesezugriff je Request (Token im Request gemerkt), der Purge bleibt als Aufräumen.
+- Die mögliche Warnung **ohne** `asyncpurge` beseitigt das nicht. Sie entsteht im Kern beim Löschen unter einem Leser.
+
+**Zur Entscheidung (B2-Rest):**
+
+- **A, Betriebsrestriktion:** Für 4.5 mit Datei-Store gilt `asyncpurge` für die Anwendungs-Caches von
+  `local_catquiz`. Das Fenster „zwei Änderungen in einer Sekunde bis zum nächsten Cron“ wird für die genannten
+  Definitionen akzeptiert. Empfehlung dazu: Cron mindestens minütlich.
+- **B, Betriebsrestriktion:** 4.5 mit Datei-Store **ohne** `asyncpurge`. Akzeptiert wird die seltene Warnung des Kerns
+  bei einem gleichzeitigen Purge. Es gibt keine falschen Daten.
+- **C, Code-Absicherung** wie oben beschrieben. Sie schließt das Fenster von A für die wissenschaftlich relevanten
+  Definitionen. Das ist eine gezielte, aber nicht kleine Änderung an vier Cache-Pfaden, mit eigenen Tests im Muster
+  von #180. Zusammen mit A ergibt sie 4.5 mit Datei-Store ohne veraltete relevante Werte und ohne Warnung.
+- Redis und 5.x sind von beidem nicht betroffen und bleiben optional.
+
 ### 6.2 AK2 von #180 berührt #179: Fehler des Stores beim Schreiben der Revisionen
 
 Seit 03.12. gilt ein Store, der beim Schreiben der Revisions-Token mit einer Ausnahme scheitert, als „nicht genommen“

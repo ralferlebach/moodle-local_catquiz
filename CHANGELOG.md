@@ -1,5 +1,35 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026120700, 07.12.2026; Nacharbeitsauftrag vom 05.12.2026)
+
+- **#177 AK3/DoD2, Entscheidung 8 (P0):** Eine spätere Antwort, die der Host auf eine schon beantwortete Frage statt
+  der genannten gibt, wird wieder als `later`-Event protokolliert, genau einmal. Bisher ging sie verloren: Der Request
+  danach gab die genannte Frage erneut aus (Reload) und endete vor dem Speichern.
+  - Korrektur: `progress::save_later_responses_of_a_reload()` auf diesem Rückweg in `strategy`. Es speichert nur
+    spätere Antworten, keine zählenden, und nichts bei einem bloßen Reload.
+  - Tests: Vertrag im Golden-Test vor dem Vergleich (RED → GREEN) und
+    `progress_events_test::test_a_later_answer_on_the_path_of_a_reload_is_logged_once` (Wiederholung, ohne Cache).
+  - Golden nur um das Event ergänzt.
+- **#161 AK09/AK10, §4b (Messgrenze der Timeline):** Ein Prozess mit mehreren logischen Requests
+  (`cli/measure_attempt.php`, CLI-Worker) schrieb je Trace die Summen des Prozesses (`requestms`, `dbqueries`).
+  - Nach `reset()` bzw. `flush()` zählen Zeit und Abfragen jetzt ab dem logischen Request.
+  - Host-Spans werden auf dieselbe Zeitbasis verschoben.
+  - Ein HTTP-Request misst wie bisher ab `REQUEST_TIME_FLOAT`, einschließlich Bootstrap.
+  - Tests in `timeline_test` (RED: 564 statt 5 Abfragen).
+- **#161 AK11/DoD7:** Der Golden-Trace hält jeden Aufruf des Schätzers fest:
+  - Zweck, Skala, geordnete Antworten mit Item, Modell, Parametern und Status;
+  - Startwert, Prior, Grenzen, Trust-Region-Faktor und Ergebnis.
+
+  Dafür gibt es eine Sonde in `updatepersonability::estimate()`; die Aufrufe selbst sind unverändert. Die übrigen sechs
+  Strategien sind in `tests/fixtures/estimator_calls_golden.json` festgehalten. Auf PostgreSQL analysiert der Test die
+  Tabellen nach dem Import: In einer Testdatenbank stammen die Statistiken sonst aus einem leeren Moment, und ein
+  Pool-Load lief auf 4.5 minutenlang.
+- **Install and upgrade matrix** nur noch manuell (`workflow_dispatch`), Prüfinhalt unverändert. Versionsordnung
+  wiederhergestellt: 1.2 = 2026120700 < 1.3 = 2026120701. Am 05.12. trugen beide 2026120500, deshalb scheiterte
+  `upgrade-12-to-13`.
+- `.gitignore`: `doc/attempt-trace-golden.md` und `doc/issue-161-abschluss.md` werden mitversioniert. Sie fehlten im Push
+  vom 05.12.
+
 ## 1.2.2 (2026120500, 05.12.2026; Abschlussauftrag vom 04.12.2026)
 
 - **#180 DoD1 – Redis-Variante der deterministischen Pool-Tests:** Redis gilt als unterstützter Shared Store

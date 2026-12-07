@@ -2897,6 +2897,31 @@ class progress implements JsonSerializable {
     }
 
     /**
+     * Stores the later responses this request took in, when they are all it took in (issue #177 AK3/DoD2, decision 8).
+     *
+     * The host can hand a question answered before out again instead of the one named last - a reload, a resumed
+     * request. The request after that answer finds the named question still unanswered and hands it out again
+     * (check_break(), check_page_reload()); it ends before the save of the selection. The later answer it took in
+     * (update_cached_responses()) was lost with it: the next request finds another last response, and the answer was
+     * neither counted nor logged. Stored here as its event, through the same save with its checks of the row - and only
+     * when nothing else is new: a response that counts is never stored on this path, and a reload without a new step of
+     * the usage logs nothing.
+     *
+     * @return bool Whether something was stored.
+     */
+    public function save_later_responses_of_a_reload(): bool {
+        if (
+            count($this->laterresponses) <= $this->savedlater
+            || $this->dirtyresponses
+            || count($this->responses) !== $this->savedresponses
+        ) {
+            return false;
+        }
+        $this->save();
+        return true;
+    }
+
+    /**
      * Logs a later response to a question that has its answer (decision 8): stored as an event, not counted.
      *
      * @param array $response As the usage gave it, without its texts.
