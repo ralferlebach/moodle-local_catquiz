@@ -498,7 +498,13 @@ jobs:
     #
     # Set well above the observed runtime: the point is to make a timeout say so, not
     # to police the suite.
-    timeout-minutes: 60
+    #
+    # Raised 08.12.2026: the slowest PostgreSQL cells of run 47983201412 took 52-56
+    # minutes as jobs (5.1/8.3, 5.3/8.4), and 5.1/8.4/pgsql was cancelled at the job
+    # limit of 60 inside the PHPUnit step - with no evidence uploaded. The suite step
+    # has its own limit now, below the one of the job, so a timeout of the suite still
+    # leaves the evidence and the error summary.
+    timeout-minutes: 110
 
     services:
       postgres:
@@ -626,6 +632,7 @@ jobs:
 
       - name: PHPUnit tests
         if: ${{ always() }}
+        timeout-minutes: 80
         env:
           # The concurrency tests (pcntl) fail instead of being skipped: a skip is no green (audit 18.10.).
           CATQUIZ_REQUIRE_CONCURRENCY: '1'

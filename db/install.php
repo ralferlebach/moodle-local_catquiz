@@ -31,6 +31,9 @@ use local_catquiz\catcontext;
 function xmldb_local_catquiz_install() {
     global $DB;
 
+    // Issue #179 AK1: the one row of the committed revisions of the cached data.
+    \local_catquiz\local\data_revision::ensure_row();
+
     $dbman = $DB->get_manager();
 
     $role = $DB->get_record('role', ['shortname' => 'catquizmanager']);

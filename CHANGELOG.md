@@ -1,5 +1,38 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120802, 08.12.2026; Abschlussauftrag vom 08.12.2026, alle AKs und DoDs)
+
+- **#179 AK1, C179a–c (Re-Audit 08.12.2026):** Die Revision der vier Caches ist committed Datenbankzustand, nicht mehr
+  ein Token im MUC.
+  - Neue Tabelle `local_catquiz_datarevision`, eine Zeile mit den Tokens `dip`, `dts` und `dcc`. Upgrade-Schritt
+    2026120802; er prüft zuerst, ob die Tabelle schon da ist (1.2: 2026120801).
+  - Writer schreiben das Token in der Transaktion ihrer Änderung. 17 Writer ohne Transaktion laufen jetzt in
+    `data_revision::atomic()`. Ein Token, das nicht geschrieben werden kann, lässt die Änderung scheitern
+    (`datarevisionnotwritten`).
+  - Entfallen: das Ereignis `data_revisions_committed`, das Nachschreiben über `pool_revision_rebump` für diese
+    Revisionen und das Token-Get je Lesung.
+  - Lesegrenze je logischem Request: Web-Request, Engine-Schritt (`begin_request()` in `fetch_question_id`), Rechenaufgabe;
+    neu nach eigener Änderung oder Transaktion, in langen Prozessen spätestens nach 10 s.
+  - Lader: Token vor und nach dem Laden. Nach drei instabilen Ladungen technischer Fehler `datarevisionunstable` statt
+    einer Ladung von vorher (C179a).
+  - In einer eigenen Transaktion umgeht der Leser den geteilten Cache (C179b).
+  - Writer-Lücke behoben: `item_model_override_selector::update_item_activeparam` invalidierte nichts.
+  - Kontextkopie: Revisionen jetzt vor dem Commit.
+  - Tests: vier RED→GREEN-Fälle C179a–c (RED auf `3307d4f`), angepasste Fälle, Zahn je Sicherung; Pflichtliste und
+    Redis-Liste ergänzt. Doku: `doc/issue-179-cache-wettlauf.md` §6.1c.
+- **P179 (#161 AK10, #177 AK13):** Je Request und Schlüssel hält `data_revision::read()` eine Basis der
+  Item-Parameterliste (höchstens 64, an die Lesegrenze gebunden). Jeder Aufrufer bekommt eine tiefe Kopie
+  (`model_item_param_list::copy()`). A/B auf der Golden-Fixture (5.1 PG und 4.5 MariaDB, je 3×302 Requests):
+  - Cache-Lesungen je Request: Median 80 → 25 (−69 %).
+  - Bytes: 3,9 → 1,5 MB (−61 %).
+  - Wandzeit: −13 % bzw. −24 %.
+  - PHP-Peak im Median −16 %, Max +2 MB.
+  - Abfragen +1; alle Goldens unverändert.
+  - Doku: `doc/issue-179-cache-wettlauf.md` §6.1d.
+- **Tests angepasst:** `strategyscore_scale_state_test` zählt die Lesungen der Parameter jetzt an `data_revision`, denn
+  seit P179 ist ein `get()` kein Cache-Get mehr. `addscalestandarderror_test` beginnt nach direkt eingefügten Zeilen
+  einen neuen logischen Request.
+
 ## 1.3.2 (2026120801, 08.12.2026; Nacharbeitsauftrag vom 07.12.2026, 19:30)
 
 - **#179 AK1, Option C (Betreiberentscheidung vom 07.12.2026, 21:20):** Die wissenschaftlich relevanten Caches werden

@@ -4384,13 +4384,14 @@ SQL;
             if (self::$beforecontextcommit) {
                 (self::$beforecontextcommit)();
             }
+            // Issue #179 AK1 (C179c): the revisions of the copied data in the transaction of the copy.
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
             $transaction->allow_commit();
         } catch (\Throwable $e) {
             $transaction->rollback($e);
         }
         // Issue #146: the pools of the new context (and of the old one), no others.
-        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
-        \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
         \local_catquiz\local\pool_revision::context_changed($newcontextid);
         \local_catquiz\local\pool_revision::context_changed((int) $oldcontextid);
     }

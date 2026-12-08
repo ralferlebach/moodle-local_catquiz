@@ -120,7 +120,9 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
             $cache,
             $cachekey,
             data_revision::ITEMPARAMS,
-            fn() => self::load_from_db($contextid, $modelname, $catscaleids) ?: new model_item_param_list()
+            fn() => self::load_from_db($contextid, $modelname, $catscaleids) ?: new model_item_param_list(),
+            // P179 (#161 AK10, #177 AK13): the same list is read many times per request; each caller gets its own copy.
+            fn(model_item_param_list $base) => $base->copy()
         );
     }
 
@@ -145,7 +147,8 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
             $cache,
             $cachekey,
             data_revision::ITEMPARAMS,
-            fn() => self::load_from_db_by_questionid($contextid, $questionid, $itemid) ?: new model_item_param_list()
+            fn() => self::load_from_db_by_questionid($contextid, $questionid, $itemid) ?: new model_item_param_list(),
+            fn(model_item_param_list $base) => $base->copy()
         );
     }
 
@@ -373,84 +376,87 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
      * @return void
      */
     public function save_to_db(int $contextid, array $catscaleids = [], ?int $itemcontextid = null) {
-        global $DB;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($contextid, $catscaleids, $itemcontextid) {
+            global $DB;
 
-        // Existing rows of the context, by item and model; rows without an item by question and model.
-        $byitem = [];
-        $byquestion = [];
-        foreach ($DB->get_records('local_catquiz_itemparams', ['contextid' => $contextid], 'itemid ASC, id ASC') as $r) {
-            if ((int) $r->itemid) {
-                $byitem[(int) $r->itemid][$r->model] = $r;
+            // Existing rows of the context, by item and model; rows without an item by question and model.
+            $byitem = [];
+            $byquestion = [];
+            foreach ($DB->get_records('local_catquiz_itemparams', ['contextid' => $contextid], 'itemid ASC, id ASC') as $r) {
+                if ((int) $r->itemid) {
+                    $byitem[(int) $r->itemid][$r->model] = $r;
+                }
+                $byquestion[(int) $r->componentid][$r->model] ??= $r;
             }
-            $byquestion[(int) $r->componentid][$r->model] ??= $r;
-        }
 
-        // The items of each question in the calibrated scales.
-        $itemsof = [];
-        if ($catscaleids) {
-            [$insql, $params] = $DB->get_in_or_equal(array_map('intval', $catscaleids), SQL_PARAMS_NAMED, 'scale');
-            $params['itemcontext'] = $itemcontextid ?? $contextid;
-            $items = $DB->get_records_select(
-                'local_catquiz_items',
-                "catscaleid $insql AND contextid = :itemcontext AND componentname = 'question'",
-                $params,
-                'id ASC',
-                'id, componentid'
-            );
-            foreach ($items as $item) {
-                $itemsof[(int) $item->componentid][] = (int) $item->id;
-            }
-        }
-
-        // Do not save or update items that have a NAN as one of their parameter's values.
-        $validparams = array_filter(
-            $this->itemparams,
-            fn ($i) => $i->is_valid()
-        );
-        $records = array_map(
-            fn ($i) => $i->set_contextid($contextid)->to_record(),
-            $validparams
-        );
-
-        $updatedrecords = [];
-        $newrecords = [];
-        $now = time();
-        foreach ($records as $record) {
-            $targets = $itemsof[(int) $record->componentid] ?? [(int) ($record->itemid ?? 0)];
-            foreach ($targets as $itemid) {
-                $row = clone($record);
-                unset($row->id);
-                $row->itemid = $itemid ?: ($record->itemid ?? null);
-                $existing = $itemid
-                    ? ($byitem[$itemid][$row->model] ?? null)
-                    : ($byquestion[(int) $row->componentid][$row->model] ?? null);
-                if ($existing) {
-                    $row->id = $existing->id;
-                    $row->itemid = $existing->itemid;
-                    $row->timemodified = $now;
-                    $updatedrecords[] = $row;
-                } else {
-                    $row->timecreated = $now;
-                    $row->timemodified = $now;
-                    $newrecords[] = $row;
+            // The items of each question in the calibrated scales.
+            $itemsof = [];
+            if ($catscaleids) {
+                [$insql, $params] = $DB->get_in_or_equal(array_map('intval', $catscaleids), SQL_PARAMS_NAMED, 'scale');
+                $params['itemcontext'] = $itemcontextid ?? $contextid;
+                $items = $DB->get_records_select(
+                    'local_catquiz_items',
+                    "catscaleid $insql AND contextid = :itemcontext AND componentname = 'question'",
+                    $params,
+                    'id ASC',
+                    'id, componentid'
+                );
+                foreach ($items as $item) {
+                    $itemsof[(int) $item->componentid][] = (int) $item->id;
                 }
             }
-        }
 
-        if (!empty($newrecords)) {
-            foreach ($newrecords as $newrecord) {
-                itemparam_validity::stamp($newrecord);
+            // Do not save or update items that have a NAN as one of their parameter's values.
+            $validparams = array_filter(
+                $this->itemparams,
+                fn ($i) => $i->is_valid()
+            );
+            $records = array_map(
+                fn ($i) => $i->set_contextid($contextid)->to_record(),
+                $validparams
+            );
+
+            $updatedrecords = [];
+            $newrecords = [];
+            $now = time();
+            foreach ($records as $record) {
+                $targets = $itemsof[(int) $record->componentid] ?? [(int) ($record->itemid ?? 0)];
+                foreach ($targets as $itemid) {
+                    $row = clone($record);
+                    unset($row->id);
+                    $row->itemid = $itemid ?: ($record->itemid ?? null);
+                    $existing = $itemid
+                        ? ($byitem[$itemid][$row->model] ?? null)
+                        : ($byquestion[(int) $row->componentid][$row->model] ?? null);
+                    if ($existing) {
+                        $row->id = $existing->id;
+                        $row->itemid = $existing->itemid;
+                        $row->timemodified = $now;
+                        $updatedrecords[] = $row;
+                    } else {
+                        $row->timecreated = $now;
+                        $row->timemodified = $now;
+                        $newrecords[] = $row;
+                    }
+                }
             }
-            $DB->insert_records('local_catquiz_itemparams', $newrecords);
-        }
 
-        foreach ($updatedrecords as $r) {
-            itemparam_validity::stamp($r);
-            $DB->update_record('local_catquiz_itemparams', $r, true);
-        }
-        // Issue #146: the pools of these scales in this context, no others.
-        \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
-        \local_catquiz\local\pool_revision::params_changed($contextid, $catscaleids);
+            if (!empty($newrecords)) {
+                foreach ($newrecords as $newrecord) {
+                    itemparam_validity::stamp($newrecord);
+                }
+                $DB->insert_records('local_catquiz_itemparams', $newrecords);
+            }
+
+            foreach ($updatedrecords as $r) {
+                itemparam_validity::stamp($r);
+                $DB->update_record('local_catquiz_itemparams', $r, true);
+            }
+            // Issue #146: the pools of these scales in this context, no others.
+            \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
+            \local_catquiz\local\pool_revision::params_changed($contextid, $catscaleids);
+        });
     }
 
     /**
@@ -461,184 +467,191 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
      * @throws dml_exception
      */
     public static function save_or_update_testitem_in_db(array $newrecord) {
-        global $DB;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($newrecord) {
+            global $DB;
 
-        // If we have a label we look it up and identify the testitemid and use it for further matching.
-        // Matching works this way:
-        // - identify idnumber = label in qbe.
-        // - We get back ALL the versions, so an array of questionids.
-        // - Not sure which one to update, so we throw an error when there are more than one.
-        // Way to fix this error: make sure that there is only one version of a question used in a catscale.
+            // If we have a label we look it up and identify the testitemid and use it for further matching.
+            // Matching works this way:
+            // - identify idnumber = label in qbe.
+            // - We get back ALL the versions, so an array of questionids.
+            // - Not sure which one to update, so we throw an error when there are more than one.
+            // Way to fix this error: make sure that there is only one version of a question used in a catscale.
 
-        $returnarray = [
-            'success' => 0,
-            'message' => 'Callback could not be executed',
-        ];
+            $returnarray = [
+                'success' => 0,
+                'message' => 'Callback could not be executed',
+            ];
 
-        // Scale logic is in this function: get scale id and update in table.
-        if ($label = $newrecord['label'] ?? false) {
-            $sql = "SELECT qv.questionid, qv.questionbankentryid AS qbeid
-            FROM {question_bank_entries} qbe
+            // Scale logic is in this function: get scale id and update in table.
+            if ($label = $newrecord['label'] ?? false) {
+                $sql = "SELECT qv.questionid, qv.questionbankentryid AS qbeid
+                FROM {question_bank_entries} qbe
 
-            JOIN {question_versions} qv
-            ON qbe.id = qv.questionbankentryid
+                JOIN {question_versions} qv
+                ON qbe.id = qv.questionbankentryid
 
-            LEFT JOIN {local_catquiz_items} lci
-            ON lci.componentid = qv.questionid
+                LEFT JOIN {local_catquiz_items} lci
+                ON lci.componentid = qv.questionid
 
-            WHERE qbe.idnumber LIKE :label
-            GROUP BY qv.questionid, qv.questionbankentryid
-            ORDER BY qv.questionid ASC";
+                WHERE qbe.idnumber LIKE :label
+                GROUP BY qv.questionid, qv.questionbankentryid
+                ORDER BY qv.questionid ASC";
 
-            // We check if we find entries.
-            $records = $DB->get_records_sql($sql, ['label' => $label]);
+                // We check if we find entries.
+                $records = $DB->get_records_sql($sql, ['label' => $label]);
 
-            if (!count($records) > 0) {
-                return [
-                    'success' => 0, // Update not successful.
-                    'message' => get_string('labelidnotfound', 'local_catquiz', $newrecord['label']),
-                 ];
-            } else if (count($records) > 1) {
-                // If we are here, it means there exists more than one question version.
-                // We want to only assign the most recent version to the scale, so:
-                // 1. Ensure that the scale does not contain older items
-                // 2. Continue as if this was a new question (add it to the scale).
+                if (!count($records) > 0) {
+                    return [
+                        'success' => 0, // Update not successful.
+                        'message' => get_string('labelidnotfound', 'local_catquiz', $newrecord['label']),
+                     ];
+                } else if (count($records) > 1) {
+                    // If we are here, it means there exists more than one question version.
+                    // We want to only assign the most recent version to the scale, so:
+                    // 1. Ensure that the scale does not contain older items
+                    // 2. Continue as if this was a new question (add it to the scale).
 
-                $new = array_pop($records);
+                    $new = array_pop($records);
 
-                // 1. Remove old question versions from scale:
-                if ($catscale = $DB->get_record('local_catquiz_catscales', ['name' => $newrecord['catscalename']])) {
-                    foreach ($records as $r) {
-                        catscale::remove_testitem_from_scale($catscale->id, $r->questionid);
+                    // 1. Remove old question versions from scale:
+                    if ($catscale = $DB->get_record('local_catquiz_catscales', ['name' => $newrecord['catscalename']])) {
+                        foreach ($records as $r) {
+                            catscale::remove_testitem_from_scale($catscale->id, $r->questionid);
+                        }
+                        $newrecord['warning'] = get_string(
+                            'removedolderquestionversionsfromscale',
+                            'local_catquiz',
+                            [
+                                'label' => $label,
+                                'scale' => $newrecord['catscalename'],
+                            ]
+                        );
                     }
-                    $newrecord['warning'] = get_string(
-                        'removedolderquestionversionsfromscale',
-                        'local_catquiz',
-                        [
-                            'label' => $label,
-                            'scale' => $newrecord['catscalename'],
-                        ]
-                    );
+
+                    // 2. Continue with the most recent version of the question:
+                    unset($newrecord['label']);
+                    $newrecord['componentid'] = $new->questionid;
+                    $returnarray = self::save_or_update_testitem_in_db($newrecord);
+                    return $returnarray;
                 }
 
-                // 2. Continue with the most recent version of the question:
+                $record = reset($records);
                 unset($newrecord['label']);
-                $newrecord['componentid'] = $new->questionid;
+                $newrecord['componentid'] = $record->questionid;
+
+                // We call the same function again, now with the componentid and without the label id.
                 $returnarray = self::save_or_update_testitem_in_db($newrecord);
+
                 return $returnarray;
             }
+            // We only run this once we have the component id.
+            $newrecord = self::update_in_scale($newrecord);
 
-            $record = reset($records);
-            unset($newrecord['label']);
-            $newrecord['componentid'] = $record->questionid;
+            if (isset($newrecord['error'])) {
+                return [
+                    'success' => 0, // Update not successful.
+                    'message' => $newrecord['error'],
+                 ];
+            }
 
-            // We call the same function again, now with the componentid and without the label id.
-            $returnarray = self::save_or_update_testitem_in_db($newrecord);
+            if (empty($newrecord['model'])) {
+                return [
+                    'success' => 2, // Update successful, but errors triggered.
+                    'message' => get_string(
+                        'dataincomplete',
+                        'local_catquiz',
+                        ['id' => $newrecord['componentid'], 'field' => 'model']
+                    ),
+                    'recordid' => $newrecord['componentid'],
+                 ];
+            }
 
-            return $returnarray;
-        }
-        // We only run this once we have the component id.
-        $newrecord = self::update_in_scale($newrecord);
+            if (isset($newrecord['id'])) {
+                $record = $DB->get_record("local_catquiz_itemparams", [
+                    'id' => $newrecord['id'],
+                ]);
+            } else {
+                $record = $DB->get_record("local_catquiz_itemparams", [
+                    'componentid' => $newrecord['componentid'],
+                    'componentname' => $newrecord['componentname'],
+                    'model' => $newrecord['model'],
+                    'contextid' => $newrecord['contextid'],
+                ]);
+            }
 
-        if (isset($newrecord['error'])) {
-            return [
-                'success' => 0, // Update not successful.
-                'message' => $newrecord['error'],
-             ];
-        }
+            $now = time();
+            $newrecord['timemodified'] = empty($newrecord['timemodified']) ? $now : $newrecord['timemodified'];
+            if (isset($record->timecreated) && $record->timecreated != "0") {
+                $newrecord['timecreated'] = !empty($newrecord['timecreated']) ? $newrecord['timecreated'] : $record->timecreated;
+            } else {
+                $newrecord['timecreated'] = !empty($newrecord['timecreated']) ? $newrecord['timecreated'] : $now;
+            }
 
-        if (empty($newrecord['model'])) {
-            return [
-                'success' => 2, // Update successful, but errors triggered.
-                'message' => get_string('dataincomplete', 'local_catquiz', ['id' => $newrecord['componentid'], 'field' => 'model']),
-                'recordid' => $newrecord['componentid'],
-             ];
-        }
+            $newrecord['status'] = !empty($newrecord['status']) ? $newrecord['status'] : LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY;
 
-        if (isset($newrecord['id'])) {
-            $record = $DB->get_record("local_catquiz_itemparams", [
-                'id' => $newrecord['id'],
-            ]);
-        } else {
-            $record = $DB->get_record("local_catquiz_itemparams", [
-                'componentid' => $newrecord['componentid'],
-                'componentname' => $newrecord['componentname'],
-                'model' => $newrecord['model'],
-                'contextid' => $newrecord['contextid'],
-            ]);
-        }
+            // Model contract guard: parameters that are unusable for the declared model
+            // must not be imported as productive item parameters. Playing such an item
+            // is worse than piloting it - e.g. a 2PL item with discrimination 0 is
+            // mathematically mute (P = 0.5 for every ability, Fisher information 0) and
+            // freezes the ability estimate. Downgrade the item to a pilot instead and
+            // report the concrete reason to the person importing.
+            $validationreasons = model_strategy::validate_item_parameters((object) $newrecord);
+            if ($validationreasons) {
+                $newrecord['status'] = LOCAL_CATQUIZ_STATUS_NOT_CALCULATED;
+                $newrecord['warning'] = trim(
+                    ($newrecord['warning'] ?? '') . ' ' . get_string(
+                        'import_warning_invalid_itemparams',
+                        'local_catquiz',
+                        [
+                            'label' => $newrecord['label'] ?? ($newrecord['componentid'] ?? '?'),
+                            'model' => $newrecord['model'] ?? '',
+                            'reason' => implode('; ', $validationreasons),
+                        ]
+                    )
+                );
+            }
 
-        $now = time();
-        $newrecord['timemodified'] = empty($newrecord['timemodified']) ? $now : $newrecord['timemodified'];
-        if (isset($record->timecreated) && $record->timecreated != "0") {
-            $newrecord['timecreated'] = !empty($newrecord['timecreated']) ? $newrecord['timecreated'] : $record->timecreated;
-        } else {
-            $newrecord['timecreated'] = !empty($newrecord['timecreated']) ? $newrecord['timecreated'] : $now;
-        }
+            // Advisory calibration warnings: flag item parameters that look
+            // miscalibrated or clamped (non-positive discrimination, or values pinned
+            // at the trusted bounds) so the person importing notices them. The item is
+            // still imported; these are hints, not errors.
+            $calibrationwarnings = self::calibration_warnings($newrecord);
+            if ($calibrationwarnings) {
+                $newrecord['warning'] = trim(($newrecord['warning'] ?? '') . ' ' . implode(' ', $calibrationwarnings));
+            }
 
-        $newrecord['status'] = !empty($newrecord['status']) ? $newrecord['status'] : LOCAL_CATQUIZ_STATUS_UPDATED_MANUALLY;
-
-        // Model contract guard: parameters that are unusable for the declared model
-        // must not be imported as productive item parameters. Playing such an item
-        // is worse than piloting it - e.g. a 2PL item with discrimination 0 is
-        // mathematically mute (P = 0.5 for every ability, Fisher information 0) and
-        // freezes the ability estimate. Downgrade the item to a pilot instead and
-        // report the concrete reason to the person importing.
-        $validationreasons = model_strategy::validate_item_parameters((object) $newrecord);
-        if ($validationreasons) {
-            $newrecord['status'] = LOCAL_CATQUIZ_STATUS_NOT_CALCULATED;
-            $newrecord['warning'] = trim(
-                ($newrecord['warning'] ?? '') . ' ' . get_string(
-                    'import_warning_invalid_itemparams',
-                    'local_catquiz',
-                    [
-                        'label' => $newrecord['label'] ?? ($newrecord['componentid'] ?? '?'),
-                        'model' => $newrecord['model'] ?? '',
-                        'reason' => implode('; ', $validationreasons),
-                    ]
-                )
-            );
-        }
-
-        // Advisory calibration warnings: flag item parameters that look
-        // miscalibrated or clamped (non-positive discrimination, or values pinned
-        // at the trusted bounds) so the person importing notices them. The item is
-        // still imported; these are hints, not errors.
-        $calibrationwarnings = self::calibration_warnings($newrecord);
-        if ($calibrationwarnings) {
-            $newrecord['warning'] = trim(($newrecord['warning'] ?? '') . ' ' . implode(' ', $calibrationwarnings));
-        }
-
-        $itemparam = model_item_param::from_record((object) $newrecord);
-        if ($record) {
-            $itemparam->set_id($record->id);
-        }
-        $itemparam->save();
-        // Ensure that the item points to the itemparam with the highest status.
-        catquiz::set_active_itemparam($itemparam->get_itemid());
-        // Issue #146: the pools of the item's scales in the context of the parameters, no others.
-        \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
-        if ($itemparam->get_contextid()) {
-            \local_catquiz\local\pool_revision::params_of_items_changed(
-                (int) $itemparam->get_contextid(),
-                [$itemparam->get_itemid()]
-            );
-        } else {
-            \local_catquiz\local\pool_revision::all_changed();
-        }
-        if (!empty($newrecord['warning'])) {
-            return [
-                'success' => 2, // Update successfull with warning.
-                'message' => $newrecord['warning'],
-                'recordid' => $itemparam->get_id(),
-             ];
-        } else {
-            return [
-                'success' => 1, // Update successfully.
-                'message' => get_string('success', 'core'),
-                'recordid' => $itemparam->get_id(),
-             ];
-        }
+            $itemparam = model_item_param::from_record((object) $newrecord);
+            if ($record) {
+                $itemparam->set_id($record->id);
+            }
+            $itemparam->save();
+            // Ensure that the item points to the itemparam with the highest status.
+            catquiz::set_active_itemparam($itemparam->get_itemid());
+            // Issue #146: the pools of the item's scales in the context of the parameters, no others.
+            \local_catquiz\local\pool_revision::purge_others('changesinitemparams');
+            if ($itemparam->get_contextid()) {
+                \local_catquiz\local\pool_revision::params_of_items_changed(
+                    (int) $itemparam->get_contextid(),
+                    [$itemparam->get_itemid()]
+                );
+            } else {
+                \local_catquiz\local\pool_revision::all_changed();
+            }
+            if (!empty($newrecord['warning'])) {
+                return [
+                    'success' => 2, // Update successfull with warning.
+                    'message' => $newrecord['warning'],
+                    'recordid' => $itemparam->get_id(),
+                 ];
+            } else {
+                return [
+                    'success' => 1, // Update successfully.
+                    'message' => get_string('success', 'core'),
+                    'recordid' => $itemparam->get_id(),
+                 ];
+            }
+        });
     }
 
     /**
@@ -743,6 +756,21 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
             }
         }
         return $ids;
+    }
+
+    /**
+     * A copy of the list and of its parameters (issue #179 / P179): the list a caller gets from get() may be filtered or
+     * changed in place without touching the base of the request it came from (data_revision::read()). A parameter holds
+     * only values and arrays, so a clone of each is a full copy.
+     *
+     * @return self
+     */
+    public function copy(): self {
+        $copy = clone $this;
+        foreach ($copy->itemparams as $key => $itemparam) {
+            $copy->itemparams[$key] = clone $itemparam;
+        }
+        return $copy;
     }
 
     /**

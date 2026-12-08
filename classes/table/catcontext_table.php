@@ -189,20 +189,22 @@ class catcontext_table extends wunderbyte_table {
      * @return array
      */
     public function action_deleteitem(int $id, string $data): array {
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($id, $data) {
+            try {
+                catcontext::delete($id);
+                $message = get_string('success');
+                $success = true;
+                \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
+            } catch (Exception $e) {
+                $message = $e->getMessage();
+                $success = false;
+            }
 
-        try {
-            catcontext::delete($id);
-            $message = get_string('success');
-            $success = true;
-            \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
-        } catch (Exception $e) {
-            $message = $e->getMessage();
-            $success = false;
-        }
-
-        return [
-            'success' => $success,
-            'message' => $message,
-        ];
+            return [
+                'success' => $success,
+                'message' => $message,
+            ];
+        });
     }
 }

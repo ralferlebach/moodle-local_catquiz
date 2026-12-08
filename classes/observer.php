@@ -44,8 +44,7 @@ class local_catquiz_observer {
     public static function purge_event_cache(base $event) {
 
         $classname = get_class($event);
-        // Issue #179: the revisions of cached data after a commit are no entry of the event log a user reads.
-        if (str_contains($classname, 'local_catquiz') && !$event instanceof \local_catquiz\event\data_revisions_committed) {
+        if (str_contains($classname, 'local_catquiz')) {
             cache_helper::purge_by_event('changesineventlog');
         };
     }
@@ -75,19 +74,22 @@ class local_catquiz_observer {
      * @param question_deleted $event
      */
     public static function question_deleted(question_deleted $event) {
-        global $DB;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($event) {
+            global $DB;
 
-        // Questions used (for example in a quiz) are not deleted, just hidden
-        // ...therefore the deletion from the table should never really apply.
-        $questionid = $event->objectid;
-        $data = [
-            'componentid' => $questionid,
-        ];
-        // Issue #146: the pools of the scales the question was an item of - found before the items go.
-        \local_catquiz\local\pool_revision::questions_changed([(int) $questionid]);
-        $DB->delete_records('local_catquiz_items', $data);
+            // Questions used (for example in a quiz) are not deleted, just hidden
+            // ...therefore the deletion from the table should never really apply.
+            $questionid = $event->objectid;
+            $data = [
+                'componentid' => $questionid,
+            ];
+            // Issue #146: the pools of the scales the question was an item of - found before the items go.
+            \local_catquiz\local\pool_revision::questions_changed([(int) $questionid]);
+            $DB->delete_records('local_catquiz_items', $data);
 
-        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+        });
     }
 
     /**

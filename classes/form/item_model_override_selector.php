@@ -216,93 +216,96 @@ class item_model_override_selector extends dynamic_form {
      * @return object
      */
     public function process_dynamic_submission(): object {
-        $data = $this->get_data();
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () {
+            $data = $this->get_data();
 
-        if (!empty($data->editing)) {
-            if ($data->editing == "false") {
-                $data->editing = false;
-            } else {
-                $data->editing = true;
+            if (!empty($data->editing)) {
+                if ($data->editing == "false") {
+                    $data->editing = false;
+                } else {
+                    $data->editing = true;
+                }
             }
-        }
 
-        $selectedmodel = $data->active_model;
+            $selectedmodel = $data->active_model;
 
-        // Set data for each model in array.
-        $formitemparams = [];
-        foreach ($this->_form->_defaultValues['itemparams'] as $model => $param) {
-            $fieldname = sprintf('override_%s', $model);
-            $rec = $param->form_array_to_record($data->$fieldname);
-            $statusstring = sprintf('%s_select', $fieldname);
-            $rec->status = $data->$statusstring;
-            $rec->componentid = $data->testitemid;
-            $rec->model = $model;
-            $item = $this->_form->_defaultValues['item'];
-            $rec->itemid = $item->id;
-            $rec->contextid = $item->contextid;
-            $rec->componentname = $item->componentname;
-            if ($param->get_id()) {
-                $defaultobj = $param->to_record();
-                $rec->id = $param->get_id();
-                $rec->timecreated = $defaultobj->timecreated;
+            // Set data for each model in array.
+            $formitemparams = [];
+            foreach ($this->_form->_defaultValues['itemparams'] as $model => $param) {
+                $fieldname = sprintf('override_%s', $model);
+                $rec = $param->form_array_to_record($data->$fieldname);
+                $statusstring = sprintf('%s_select', $fieldname);
+                $rec->status = $data->$statusstring;
+                $rec->componentid = $data->testitemid;
+                $rec->model = $model;
+                $item = $this->_form->_defaultValues['item'];
+                $rec->itemid = $item->id;
+                $rec->contextid = $item->contextid;
+                $rec->componentname = $item->componentname;
+                if ($param->get_id()) {
+                    $defaultobj = $param->to_record();
+                    $rec->id = $param->get_id();
+                    $rec->timecreated = $defaultobj->timecreated;
+                }
+                $formitemparams[$model] = model_item_param::from_record($rec);
             }
-            $formitemparams[$model] = model_item_param::from_record($rec);
-        }
 
-         // Handle adding new param fields.
-        if (!empty($data->temporaryfields)) {
-            $tempfields = json_decode($data->temporaryfields);
-            foreach ($tempfields as $model => $values) {
-                $param = $formitemparams[$model];
-                foreach ($values as $newparam) {
-                    $param->add_new_param($newparam);
+             // Handle adding new param fields.
+            if (!empty($data->temporaryfields)) {
+                $tempfields = json_decode($data->temporaryfields);
+                foreach ($tempfields as $model => $values) {
+                    $param = $formitemparams[$model];
+                    foreach ($values as $newparam) {
+                        $param->add_new_param($newparam);
+                    }
+                    $param->save();
+                }
+            }
+
+             // Handle deleting param fields.
+            if (!empty($data->deletedparams)) {
+                /* Deletedparams will be converted to an array with the following structure:
+                 * [
+                 *   {
+                 *     model: "grm",
+                 *     index: "3"
+                 *   }, ...
+                 * ]
+                 */
+                $deletedparams = json_decode($data->deletedparams);
+                foreach ($deletedparams as $paramfield) {
+                    $model = $paramfield->model;
+                    $index = $paramfield->index;
+                    $param = $formitemparams[$model];
+                    $param->drop_field_at($index);
+                    $param->save();
+                }
+            }
+
+            foreach ($formitemparams as $model => $param) {
+                // If the parameter was not changed, skip it.
+                $defaultparam = $this->_form->_defaultValues['itemparams']->offsetGet($model);
+                if (
+                    $param->get_params_array() == $defaultparam->get_params_array()
+                    && $param->get_status() == $defaultparam->get_status()
+                ) {
+                    if ($model == $selectedmodel) {
+                        $this->update_item_activeparam($param);
+                    }
+                    continue;
                 }
                 $param->save();
-            }
-        }
+                if ($param->get_status() !== $defaultparam->get_status()) {
+                    $this->trigger_status_updated_event($param);
+                }
 
-         // Handle deleting param fields.
-        if (!empty($data->deletedparams)) {
-            /* Deletedparams will be converted to an array with the following structure:
-             * [
-             *   {
-             *     model: "grm",
-             *     index: "3"
-             *   }, ...
-             * ]
-             */
-            $deletedparams = json_decode($data->deletedparams);
-            foreach ($deletedparams as $paramfield) {
-                $model = $paramfield->model;
-                $index = $paramfield->index;
-                $param = $formitemparams[$model];
-                $param->drop_field_at($index);
-                $param->save();
-            }
-        }
-
-        foreach ($formitemparams as $model => $param) {
-            // If the parameter was not changed, skip it.
-            $defaultparam = $this->_form->_defaultValues['itemparams']->offsetGet($model);
-            if (
-                $param->get_params_array() == $defaultparam->get_params_array()
-                && $param->get_status() == $defaultparam->get_status()
-            ) {
                 if ($model == $selectedmodel) {
                     $this->update_item_activeparam($param);
                 }
-                continue;
             }
-            $param->save();
-            if ($param->get_status() !== $defaultparam->get_status()) {
-                $this->trigger_status_updated_event($param);
-            }
-
-            if ($model == $selectedmodel) {
-                $this->update_item_activeparam($param);
-            }
-        }
-        return $data;
+            return $data;
+        });
     }
 
     /**
@@ -501,6 +504,14 @@ class item_model_override_selector extends dynamic_form {
         if ($param->get_id() && $item->activeparamid != $param->get_id()) {
             $item->activeparamid = $param->get_id();
             catquiz::update_item($item);
+            // Issue #179 AK1: the active parameter decides the item parameter lists and the pools. Before, the change of
+            // the model alone (parameters unchanged) invalidated nothing.
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            if (!empty($item->contextid)) {
+                \local_catquiz\local\pool_revision::params_of_items_changed((int) $item->contextid, [(int) $item->id]);
+            } else {
+                \local_catquiz\local\pool_revision::all_changed();
+            }
         }
     }
 

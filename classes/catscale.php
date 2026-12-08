@@ -309,56 +309,100 @@ class catscale {
         string $component = 'question',
         bool $overridecatscale = false
     ) {
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        $change = function () use ($catscaleid, $testitemid, $status, $component, $overridecatscale) {
+            global $DB;
+            $context = context_system::instance();
 
-        global $DB;
-        $context = context_system::instance();
-
-        $searchparams = [
-            'componentid' => $testitemid,
-            'componentname' => $component,
-            'catscaleid' => $catscaleid,
-        ];
-        if ($overridecatscale) {
-            unset($searchparams['catscaleid']);
-        }
-
-        // Check if status is changed.
-        $statuschanged = false;
-        if ($status == LOCAL_CATQUIZ_TESTITEM_STATUS_UNDEFINED) {
-            $status = LOCAL_CATQUIZ_TESTITEM_STATUS_ACTIVE;
-        } else {
-            $statuschanged = true;
-        }
-
-        $data = $searchparams;
-        $data['status'] = $status;
-
-        // We need the default context for the events that will be triggered.
-        $catcontext = catquiz::get_default_context_id();
-
-        // The item belongs to the context of its scale. Without, the item of the scale was not found in it: the
-        // page of the item failed, and a context change of the scale passed over it (issues #82, #148).
-        $scalecontextid = (int) self::get_context_id($catscaleid);
-
-        if ($record = $DB->get_record('local_catquiz_items', $searchparams)) {
-            // Right now, there is nothing to do, as we don't have more data.
-            $id = $record->id;
-            $data['id'] = $id;
+            $searchparams = [
+                'componentid' => $testitemid,
+                'componentname' => $component,
+                'catscaleid' => $catscaleid,
+            ];
             if ($overridecatscale) {
-                $data['catscaleid'] = $catscaleid;
+                unset($searchparams['catscaleid']);
             }
-            if (empty($record->contextid) && $scalecontextid) {
-                $data['contextid'] = $scalecontextid;
-            }
-            $DB->update_record('local_catquiz_items', (object)$data);
 
-            if ($statuschanged) {
-                // Trigger status changed event.
-                $event = testitemactivitystatus_updated::create([
+            // Check if status is changed.
+            $statuschanged = false;
+            if ($status == LOCAL_CATQUIZ_TESTITEM_STATUS_UNDEFINED) {
+                $status = LOCAL_CATQUIZ_TESTITEM_STATUS_ACTIVE;
+            } else {
+                $statuschanged = true;
+            }
+
+            $data = $searchparams;
+            $data['status'] = $status;
+
+            // We need the default context for the events that will be triggered.
+            $catcontext = catquiz::get_default_context_id();
+
+            // The item belongs to the context of its scale. Without, the item of the scale was not found in it: the
+            // page of the item failed, and a context change of the scale passed over it (issues #82, #148).
+            $scalecontextid = (int) self::get_context_id($catscaleid);
+
+            if ($record = $DB->get_record('local_catquiz_items', $searchparams)) {
+                // Right now, there is nothing to do, as we don't have more data.
+                $id = $record->id;
+                $data['id'] = $id;
+                if ($overridecatscale) {
+                    $data['catscaleid'] = $catscaleid;
+                }
+                if (empty($record->contextid) && $scalecontextid) {
+                    $data['contextid'] = $scalecontextid;
+                }
+                $DB->update_record('local_catquiz_items', (object)$data);
+
+                if ($statuschanged) {
+                    // Trigger status changed event.
+                    $event = testitemactivitystatus_updated::create([
+                        'objectid' => $testitemid,
+                        'context' => $context,
+                        'other' => [
+                            'activitystatus' => $status,
+                            'testitemid' => $testitemid,
+                            'catscaleid' => $catscaleid,
+                            'context' => $catcontext,
+                            'component' => $component,
+                        ],
+                        ]);
+                    $event->trigger();
+                }
+
+                // Trigger general testitem updated event.
+                $event = testiteminscale_updated::create([
                     'objectid' => $testitemid,
                     'context' => $context,
                     'other' => [
-                        'activitystatus' => $status,
+                        'catscaleid' => $catscaleid,
+                        'testitemid' => $testitemid,
+                        'context' => $catcontext,
+                        'component' => $component,
+                    ],
+                    ]);
+                $event->trigger();
+            } else {
+                // We won't allow an item to be assigned to both a scale and its sub- or parent-scale.
+                if (
+                    self::is_assigned_to_parent_scale($catscaleid, $testitemid)
+                    || self::is_assigned_to_subscale($catscaleid, $testitemid)
+                ) {
+                        return result::err(status::ERROR_TESTITEM_ALREADY_IN_RELATED_SCALE, $testitemid);
+                }
+
+                $now = time();
+                $data['timemodified'] = $now;
+                $data['timecreated'] = $now;
+                if ($scalecontextid) {
+                    $data['contextid'] = $scalecontextid;
+                }
+                $id = $DB->insert_record('local_catquiz_items', (object)$data);
+
+                // Trigger event.
+                $event = testiteminscale_added::create([
+                    'objectid' => $testitemid,
+                    'context' => $context,
+                    'other' => [
                         'testitemid' => $testitemid,
                         'catscaleid' => $catscaleid,
                         'context' => $catcontext,
@@ -367,53 +411,12 @@ class catscale {
                     ]);
                 $event->trigger();
             }
-
-            // Trigger general testitem updated event.
-            $event = testiteminscale_updated::create([
-                'objectid' => $testitemid,
-                'context' => $context,
-                'other' => [
-                    'catscaleid' => $catscaleid,
-                    'testitemid' => $testitemid,
-                    'context' => $catcontext,
-                    'component' => $component,
-                ],
-                ]);
-            $event->trigger();
-        } else {
-            // We won't allow an item to be assigned to both a scale and its sub- or parent-scale.
-            if (
-                self::is_assigned_to_parent_scale($catscaleid, $testitemid)
-                || self::is_assigned_to_subscale($catscaleid, $testitemid)
-            ) {
-                    return result::err(status::ERROR_TESTITEM_ALREADY_IN_RELATED_SCALE, $testitemid);
-            }
-
-            $now = time();
-            $data['timemodified'] = $now;
-            $data['timecreated'] = $now;
-            if ($scalecontextid) {
-                $data['contextid'] = $scalecontextid;
-            }
-            $id = $DB->insert_record('local_catquiz_items', (object)$data);
-
-            // Trigger event.
-            $event = testiteminscale_added::create([
-                'objectid' => $testitemid,
-                'context' => $context,
-                'other' => [
-                    'testitemid' => $testitemid,
-                    'catscaleid' => $catscaleid,
-                    'context' => $catcontext,
-                    'component' => $component,
-                ],
-                ]);
-            $event->trigger();
-        }
-        // Issue #146: the pools of this scale's root, no others.
-        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
-        \local_catquiz\local\pool_revision::scale_changed($catscaleid);
-        return result::ok($id);
+            // Issue #146: the pools of this scale's root, no others.
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            \local_catquiz\local\pool_revision::scale_changed($catscaleid);
+            return result::ok($id);
+        };
+        return \local_catquiz\local\data_revision::atomic($change);
     }
 
     /**
@@ -483,34 +486,36 @@ class catscale {
      *
      */
     public static function remove_testitem_from_scale(int $catscaleid, int $testidemid, string $component = 'question') {
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($catscaleid, $testidemid, $component) {
+            global $DB;
 
-        global $DB;
-
-        $data = [
-            'componentid' => $testidemid,
-            'componentname' => $component,
-            'catscaleid' => $catscaleid,
-        ];
-
-        $DB->delete_records('local_catquiz_items', $data);
-        unset($data['catscaleid']);
-        $DB->delete_records('local_catquiz_itemparams', $data);
-
-        // Trigger testitem deleted event.
-        $event = testitem_deleted::create([
-            'objectid' => $testidemid,
-            'context' => context_system::instance(),
-            'other' => [
+            $data = [
                 'componentid' => $testidemid,
-                'catscaleid' => $catscaleid,
                 'componentname' => $component,
-            ],
-        ]);
-        $event->trigger();
+                'catscaleid' => $catscaleid,
+            ];
 
-        // Issue #146: the pools of this scale's root, no others.
-        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
-        \local_catquiz\local\pool_revision::scale_changed($catscaleid);
+            $DB->delete_records('local_catquiz_items', $data);
+            unset($data['catscaleid']);
+            $DB->delete_records('local_catquiz_itemparams', $data);
+
+            // Trigger testitem deleted event.
+            $event = testitem_deleted::create([
+                'objectid' => $testidemid,
+                'context' => context_system::instance(),
+                'other' => [
+                    'componentid' => $testidemid,
+                    'catscaleid' => $catscaleid,
+                    'componentname' => $component,
+                ],
+            ]);
+            $event->trigger();
+
+            // Issue #146: the pools of this scale's root, no others.
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            \local_catquiz\local\pool_revision::scale_changed($catscaleid);
+        });
     }
 
     /**

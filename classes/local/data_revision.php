@@ -17,29 +17,33 @@
 namespace local_catquiz\local;
 
 /**
- * Revisions of the cached data an attempt computes with (issue #179 AK1, option C of 07.12.2026).
+ * Committed revisions of the cached data an attempt computes with (issue #179 AK1, option C; re-audit 08.12.2026).
  *
  * The caches catquiz_item_params (the parameters of the estimation), cattest_active_scales and catscales_num_items (the
  * scales of a test and the number of its items) and catcontexts were kept current by purges alone. A purge does not
- * always remove what a reader wrote between two changes:
- * - The file store of Moodle 4.5 with asyncpurge names the directory of a purge after the second; a second purge of the
- *   same definition in the same second lands in the same directory and removes nothing (cachestore_file::purge()).
- * - Any store: a reader that loaded before a change was committed can write its entry after the purge of that change.
- * Then a reader of the cache got the state after the first change until the next purge or cron run.
+ * always remove what a reader wrote meanwhile (the file store with asyncpurge names the directory of a purge after the
+ * second; a loader can store after the purge what it read before the commit). The revision of 07.12. lived in the
+ * cache itself, outside the transaction of the change - the re-audit of 08.12. showed three ways to an old or an
+ * uncommitted value (C179a-c), each executed as RED in data_revision_test.
  *
- * Now each of the definitions has a revision - a random token in the cache of the revisions (pool_revision::cache(), no
- * static acceleration, so every request reads the token of now):
- * - Every entry carries the token it was loaded under. A reader takes an entry only under the token of now.
- * - A loader reads the token before the load and stores only if it is the same after the load (read()).
- * - A writer sets a new token after its change (changed()). Inside a database transaction it sets one at once and one
- *   more after the commit (event data_revisions_committed, delivered by Moodle after the commit; dropped on a
- *   rollback). So no entry loaded before the commit stays readable after it.
- * The purges stay; they clean up. The truth of a revision does not depend on them.
- *
- * Tokens are random, never counters, and every write of a token is a new one: an entry is stored under a token only when
- * that token was current before and after its load, so whoever writes a token - a writer or a reader that found it
- * missing - can make entries unreadable, never an old entry readable again. A missing token (a purge, an eviction) is
- * created by the reader without a lock for that reason.
+ * The truth of a revision is now the database (local_catquiz_datarevision, one row, a random token per revision):
+ * - Writers set a new token in the transaction of their change (changed()); writers that wrote without a transaction
+ *   run in one now (atomic()). The change and its revision are committed together or not at all: a token that cannot
+ *   be written fails the change. Nothing is repaired later by a task.
+ * - Every cached entry carries the token it was loaded under. A reader takes an entry only under the token of its read
+ *   boundary: the committed row, read once per logical request (begin_request(), and again after an own change, the
+ *   end of an own transaction, and in a long process - cron, CLI, Lab - after BOUNDARYSECONDS at the latest). The cache
+ *   is an accelerator; a purge that removes nothing cannot make an entry current.
+ * - A loader reads the committed token right before and right after the load. Only an unchanged token makes the load a
+ *   consistent state of that revision: it is stored under it, and the read boundary moves on to it. A change during the
+ *   load is loaded again, at most loadattempts times; then the read fails with a technical error (datarevisionunstable)
+ *   - never a load that cannot be shown to be committed state.
+ * - Inside a transaction of its own the process may read its uncommitted change: it reads the database and leaves the
+ *   shared cache alone - no hit, no entry -, so nothing uncommitted or rolled back reaches another reader.
+ * - Item parameter lists (P179, #161 AK10/#177 AK13) are read many times per request with the same key. The first read
+ *   of a key keeps the list as a base of the request, under its key and token; every caller gets its own copy of the base
+ *   (model_item_param_list::copy(): the list and its parameters), as before every read was its own unserialized copy.
+ *   The base is never handed out, it lives only within the read boundary, and at most MAXBASES of them are kept.
  *
  * @package    local_catquiz
  * @copyright  2026 onwards Ralf Erlebach
@@ -55,6 +59,13 @@ final class data_revision {
     /** @var string The revision of catcontexts. */
     public const CATCONTEXTS = 'dcc';
 
+    /** @var array The column of the row of each revision. */
+    private const COLUMNS = [
+        self::ITEMPARAMS => 'itemparams',
+        self::TESTSCALES => 'testscales',
+        self::CATCONTEXTS => 'catcontexts',
+    ];
+
     /** @var array The revisions an invalidation event of the plugin changes - the events the definitions listen to. */
     private const EVENTS = [
         'changesinitemparams' => [self::ITEMPARAMS],
@@ -64,7 +75,13 @@ final class data_revision {
         'changesincatcontexts' => [self::CATCONTEXTS],
     ];
 
-    /** @var int Loads of one read before its data is returned without being stored. */
+    /** @var int At most this many bases of a request (P179); beyond, the oldest go. */
+    private const MAXBASES = 64;
+
+    /** @var int A read boundary is read again after this many seconds - for the long processes (cron, CLI, Lab). */
+    public const BOUNDARYSECONDS = 10;
+
+    /** @var int Loads of one read before it fails with datarevisionunstable. */
     public static int $loadattempts = 3;
 
     /**
@@ -74,123 +91,188 @@ final class data_revision {
     public static ?\Closure $afterload = null;
 
     /**
-     * Test seam: writes tokens instead of the store, as fn(array $tokens): int - the number written.
+     * Test seam: writes the tokens of a change instead of the database, as fn(array $tokens): int - the number written.
      * @var \Closure|null
      */
     public static ?\Closure $writer = null;
 
     /**
-     * Counters: reads served from the cache (hit), loads (load), loads stored (stored), loads not stored because the
-     * revision changed meanwhile (changed), reads that returned a load without storing it (unstable), or because the
-     * store held no revision (unrevised), changes written (bumped), written again after a commit (committed), not taken
-     * by the store and queued again (deferred).
+     * Counters: reads served from the cache (hit) or from a base of the request (reused), loads (load), loads stored
+     * (stored), loads repeated because the revision changed meanwhile (changed), reads failed after loadattempts
+     * (unstable), reads of an own transaction (bypass), reads without a revision row (unrevised), reads of the row
+     * (boundary), changes written (bumped), logical requests begun (requests).
      * @var array
      */
     public static array $stats = [
-        'hit' => 0, 'load' => 0, 'stored' => 0, 'changed' => 0, 'unstable' => 0, 'unrevised' => 0,
-        'bumped' => 0, 'committed' => 0, 'deferred' => 0,
+        'hit' => 0, 'reused' => 0, 'load' => 0, 'stored' => 0, 'changed' => 0, 'unstable' => 0, 'bypass' => 0,
+        'unrevised' => 0, 'boundary' => 0, 'bumped' => 0, 'requests' => 0,
     ];
 
+    /** @var array|null The read boundary: the committed token of each revision, false without a row; null: not read. */
+    private static ?array $boundary = null;
+
+    /** @var float When the boundary was read (microtime). */
+    private static float $boundarytime = 0.0;
+
+    /** @var bool The boundary holds tokens of an own transaction: read again once it has ended. */
+    private static bool $boundaryintransaction = false;
+
+    /** @var array The bases of the request (P179): key => [token, data]. */
+    private static array $bases = [];
+
     /**
-     * Reads a cached entry under the revision of now, or loads and stores it.
-     *
-     * The loader reads the token before the load and compares it after: a change during the load is loaded again, at
-     * most loadattempts times; then the last load is returned - read from the database, not stored -, never an entry
-     * of before the change. A store that holds no revision after the load gets nothing stored either.
+     * A new logical request: the read boundary is read again with the next read, the bases of the request go. An engine
+     * step (catquiz_handler::fetch_question_id()) and a task of the plugin each begin one; a web request is one anyway; a
+     * process that begins none (cron, CLI, Lab) reads the boundary again after BOUNDARYSECONDS.
+     */
+    public static function begin_request(): void {
+        self::$boundary = null;
+        self::$boundaryintransaction = false;
+        self::$bases = [];
+        self::$stats['requests']++;
+    }
+
+    /**
+     * Reads a cached entry under the committed revision of the read boundary, or loads and stores it.
      *
      * @param \cache $cache
      * @param string|int $key
      * @param string $revision One of the constants.
      * @param callable $load Loads the data from the database.
+     * @param callable|null $copy For data a caller may change: makes the copy a caller gets. With it the first read of a
+     *     key keeps the data as a base of the request (P179); without it every read reads the cache.
      * @return mixed
      */
-    public static function read($cache, $key, string $revision, callable $load) {
-        $attempt = 0;
-        while (true) {
-            $attempt++;
-            $token = self::token($revision);
-            $entry = $cache->get($key);
-            if (is_array($entry) && ($entry['revision'] ?? null) === $token && array_key_exists('data', $entry)) {
-                self::$stats['hit']++;
-                return $entry['data'];
+    public static function read($cache, $key, string $revision, callable $load, ?callable $copy = null) {
+        if (self::in_own_transaction()) {
+            // The process may read its own uncommitted change: the database, and nothing of it into the shared cache.
+            self::$stats['bypass']++;
+            return $load();
+        }
+        $token = self::boundary($revision);
+        if ($token === false) {
+            self::$stats['unrevised']++;
+            return $load();
+        }
+        $basekey = $revision . '|' . $key;
+        if ($copy !== null && isset(self::$bases[$basekey]) && self::$bases[$basekey][0] === $token) {
+            self::$stats['reused']++;
+            return $copy(self::$bases[$basekey][1]);
+        }
+        $entry = $cache->get($key);
+        if (is_array($entry) && ($entry['revision'] ?? null) === $token && array_key_exists('data', $entry)) {
+            self::$stats['hit']++;
+            $data = $entry['data'];
+        } else {
+            [$token, $data] = self::load($cache, $key, $revision, $load);
+            if ($token === false) {
+                return $data;
             }
+        }
+        if ($copy === null) {
+            return $data;
+        }
+        unset(self::$bases[$basekey]);
+        if (count(self::$bases) >= self::MAXBASES) {
+            array_shift(self::$bases);
+        }
+        self::$bases[$basekey] = [$token, $data];
+        return $copy($data);
+    }
+
+    /**
+     * Loads between two reads of the committed token; stores the load under the token only if it did not change.
+     *
+     * @param \cache $cache
+     * @param string|int $key
+     * @param string $revision
+     * @param callable $load
+     * @return array [token, data]
+     */
+    private static function load($cache, $key, string $revision, callable $load): array {
+        for ($attempt = 1; $attempt <= self::$loadattempts; $attempt++) {
+            $before = self::committed()[$revision];
             self::$stats['load']++;
             $data = $load();
             if (self::$afterload !== null) {
-                (self::$afterload)($revision, (string) $key, $token);
+                (self::$afterload)($revision, (string) $key, (string) $before);
             }
-            $now = self::current($revision);
-            if ($now === $token) {
-                $cache->set($key, ['revision' => $token, 'data' => $data]);
-                self::$stats['stored']++;
-                return $data;
-            }
-            if ($now === false) {
-                // The store holds no revision: it did not take the token, or the revisions were purged meanwhile. The
-                // load is returned as read from the database and stored under no revision.
+            $row = self::committed();
+            if ($before === false && $row[$revision] === false) {
                 self::$stats['unrevised']++;
-                return $data;
+                return [false, $data];
+            }
+            if ($row[$revision] === $before) {
+                $cache->set($key, ['revision' => $before, 'data' => $data]);
+                self::$stats['stored']++;
+                if (self::$boundary !== $row) {
+                    // The request reads on from the state it has just loaded: the boundary moves forward, never back.
+                    self::$boundary = $row;
+                    self::$boundarytime = microtime(true);
+                    self::$bases = [];
+                }
+                // Loaded outside a transaction of its own: committed state.
+                self::$boundaryintransaction = false;
+                return [$before, $data];
             }
             self::$stats['changed']++;
-            if ($attempt >= self::$loadattempts) {
-                self::$stats['unstable']++;
-                return $data;
-            }
         }
+        self::$stats['unstable']++;
+        throw new \moodle_exception('datarevisionunstable', 'local_catquiz', '', $revision);
     }
 
     /**
-     * The token of a revision; a missing one is created (after a purge, an eviction).
+     * The token of a revision at the read boundary - false without a revision row.
      *
      * @param string $revision
-     * @return string
+     * @return string|false
      */
-    public static function token(string $revision): string {
-        $token = self::current($revision);
-        if ($token !== false) {
-            return $token;
-        }
-        $token = self::new_token();
-        // Not taken by the store: current() differs from this token after the load, so nothing is stored under it.
-        self::write([$revision => $token]);
-        return $token;
+    public static function token(string $revision) {
+        return self::boundary($revision);
     }
 
     /**
-     * The token of a revision as the store holds it now, false when it is missing.
+     * The token of a revision as the database holds it now (for this connection), false without a row.
      *
      * @param string $revision
      * @return string|false
      */
     public static function current(string $revision) {
-        $token = pool_revision::cache()->get($revision);
-        return is_string($token) && $token !== '' ? $token : false;
+        return self::committed()[$revision];
     }
 
     /**
-     * The data of revisions changed: new tokens - now, and inside a transaction once more after its commit.
+     * The data of revisions changed: new tokens, written in the transaction of the change.
+     *
+     * A token that cannot be written is an error of the change (dml exception, or datarevisionnotwritten): inside a
+     * transaction - every writer of the plugin runs in one - the change is rolled back with it.
      *
      * @param string[] $revisions
      */
     public static function changed(array $revisions): void {
-        global $DB;
-        $known = [self::ITEMPARAMS, self::TESTSCALES, self::CATCONTEXTS];
-        $revisions = array_values(array_unique(array_intersect($revisions, $known)));
+        $revisions = array_values(array_unique(array_intersect($revisions, array_keys(self::COLUMNS))));
         if (!$revisions || during_initial_install()) {
-            // During the installation of the site nothing is cached yet that a revision could make unreadable, and the
-            // caches are disabled (CACHE_DISABLE_ALL): a token would not be taken and its task would run in the
-            // installation (PHPUnit runs the queued tasks there, with the caches still disabled).
+            // During the installation of the site nothing is cached yet that a revision could make unreadable.
             return;
         }
-        self::bump($revisions);
-        if ($DB->is_transaction_started()) {
-            // An entry loaded before the commit - the change not yet visible - can be stored under the token just
-            // written. The event comes after the commit (an observer that is not internal) and writes new tokens.
-            \local_catquiz\event\data_revisions_committed::create([
-                'context' => \context_system::instance(),
-                'other' => ['revisions' => $revisions],
-            ])->trigger();
+        $tokens = [];
+        foreach ($revisions as $revision) {
+            $tokens[$revision] = bin2hex(random_bytes(6));
         }
+        if (self::$writer !== null) {
+            if ((int) (self::$writer)($tokens) !== count($tokens)) {
+                throw new \moodle_exception('datarevisionnotwritten', 'local_catquiz', '', implode(',', $revisions));
+            }
+        } else {
+            self::write($tokens);
+        }
+        self::$stats['bumped']++;
+        // The own change is the state this process reads on from; inside a transaction only until it ends.
+        if (self::$boundary !== null) {
+            self::$boundary = array_merge(self::$boundary, $tokens);
+        }
+        self::$boundaryintransaction = self::$boundaryintransaction || self::in_own_transaction();
+        self::$bases = [];
     }
 
     /**
@@ -213,62 +295,129 @@ final class data_revision {
     }
 
     /**
-     * After a commit: the revisions of the changes inside the transaction, once more (event data_revisions_committed).
+     * Runs a change and the writing of its revisions in one transaction: committed together, or rolled back together -
+     * with the exception. Inside a transaction of the caller the change is part of that one: no nested transaction, so
+     * a caller that handles an exception of the change keeps the semantics it had. That holds for the transaction of the
+     * PHPUnit runner on PostgreSQL too: a nested one rolled back would leave the runner's disposed; a test of the
+     * rollback itself runs without it (preventResetByRollback()).
      *
-     * @param \local_catquiz\event\data_revisions_committed $event
+     * @param callable $change
+     * @return mixed what the change returns
      */
-    public static function committed(\local_catquiz\event\data_revisions_committed $event): void {
-        $revisions = array_map('strval', (array) ($event->other['revisions'] ?? []));
-        self::$stats['committed']++;
-        self::changed($revisions);
+    public static function atomic(callable $change) {
+        global $DB;
+        if ($DB->is_transaction_started()) {
+            return $change();
+        }
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $result = $change();
+            $transaction->allow_commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $transaction->rollback($e);
+            throw $e;
+        }
     }
 
     /**
-     * Writes new tokens; not taken by the store, they are written again by the task of the pool revisions (issue #180),
-     * until they stick.
-     *
-     * @param string[] $revisions
+     * Makes sure the row of the revisions exists (installation, upgrade).
      */
-    private static function bump(array $revisions): void {
+    public static function ensure_row(): void {
+        global $DB;
+        if (!$DB->record_exists('local_catquiz_datarevision', [])) {
+            $row = ['timemodified' => time()];
+            foreach (self::COLUMNS as $column) {
+                $row[$column] = bin2hex(random_bytes(6));
+            }
+            $DB->insert_record('local_catquiz_datarevision', (object) $row);
+        }
+    }
+
+    /**
+     * The read boundary of a revision: the committed row, read once per logical request.
+     *
+     * @param string $revision
+     * @return string|false
+     */
+    private static function boundary(string $revision) {
+        if (
+            self::$boundary === null
+            || (self::$boundaryintransaction && !self::in_own_transaction())
+            || microtime(true) - self::$boundarytime > self::BOUNDARYSECONDS
+        ) {
+            self::$boundary = self::committed();
+            self::$boundarytime = microtime(true);
+            self::$boundaryintransaction = self::in_own_transaction();
+            self::$bases = [];
+        }
+        return self::$boundary[$revision];
+    }
+
+    /**
+     * The row of the revisions as the database holds it now: revision => token, false where there is no row.
+     *
+     * @return array
+     */
+    private static function committed(): array {
+        global $DB;
+        self::$stats['boundary']++;
+        $row = $DB->get_record('local_catquiz_datarevision', [], '*', IGNORE_MULTIPLE);
         $tokens = [];
-        foreach ($revisions as $revision) {
-            $tokens[$revision] = self::new_token();
+        foreach (self::COLUMNS as $revision => $column) {
+            $tokens[$revision] = $row && (string) $row->$column !== '' ? (string) $row->$column : false;
         }
-        self::$stats['bumped']++;
-        if (self::write($tokens)) {
-            return;
-        }
-        self::$stats['deferred']++;
-        debugging(
-            'local_catquiz: data revisions written again later (issue #179): ' . implode(',', $revisions),
-            DEBUG_DEVELOPER
-        );
-        $task = new \local_catquiz\task\pool_revision_rebump();
-        $task->set_custom_data(['keys' => $revisions]);
-        \core\task\manager::queue_adhoc_task($task);
+        return $tokens;
     }
 
     /**
-     * Writes tokens and says whether the store took all of them; an error of the store counts as not taken.
+     * Writes tokens into the row (creating it when it is missing).
      *
      * @param array $tokens revision => token
-     * @return bool
      */
-    private static function write(array $tokens): bool {
-        try {
-            $written = self::$writer !== null ? (self::$writer)($tokens) : pool_revision::cache()->set_many($tokens);
-        } catch (\Throwable $e) {
-            return false;
+    private static function write(array $tokens): void {
+        global $DB;
+        $row = $DB->get_record('local_catquiz_datarevision', [], 'id', IGNORE_MULTIPLE);
+        if (!$row) {
+            self::ensure_row();
+            $row = $DB->get_record('local_catquiz_datarevision', [], 'id', IGNORE_MULTIPLE);
         }
-        return (int) $written === count($tokens);
+        $update = ['id' => $row->id, 'timemodified' => time()];
+        foreach ($tokens as $revision => $token) {
+            $update[self::COLUMNS[$revision]] = $token;
+        }
+        $DB->update_record('local_catquiz_datarevision', (object) $update);
     }
 
     /**
-     * A token no revision had before.
+     * Whether the process is inside a database transaction of its own.
      *
-     * @return string
+     * PHPUnit on PostgreSQL runs every test in a transaction of the runner (advanced_testcase::runBare() in 4.5,
+     * setup_test_environment() in 5.x) and rolls it back afterwards: that one is not a transaction of the plugin, the
+     * test reads as a request without one.
+     *
+     * @return bool
      */
-    private static function new_token(): string {
-        return bin2hex(random_bytes(6));
+    private static function in_own_transaction(): bool {
+        global $DB;
+        if (!$DB->is_transaction_started()) {
+            return false;
+        }
+        if (!defined('PHPUNIT_TEST') || !PHPUNIT_TEST) {
+            return true;
+        }
+        $transactions = (new \ReflectionProperty($DB, 'transactions'))->getValue($DB);
+        $outer = reset($transactions);
+        // The function that started the outermost transaction: the first frame after start_delegated_transaction().
+        $caller = [];
+        foreach ($outer ? (array) $outer->get_backtrace() : [] as $frame) {
+            if (($frame['function'] ?? '') !== 'start_delegated_transaction') {
+                $caller = $frame;
+                break;
+            }
+        }
+        $runner = in_array($caller['function'] ?? '', ['runBare', 'setup_test_environment'], true)
+            && is_a($caller['class'] ?? '', \advanced_testcase::class, true);
+        return count($transactions) > ($runner ? 1 : 0);
     }
 }

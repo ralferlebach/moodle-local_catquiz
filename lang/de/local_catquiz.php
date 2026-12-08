@@ -296,6 +296,8 @@ $string['csvimportwarnings'] = 'Warnungen';
 $string['currentability'] = 'Ihr Fähigkeits-Wert';
 $string['currentabilityfellowstudents'] = 'Durchschnitt';
 $string['dataincomplete'] = 'Der Datensatz mit „componentid“ {$a->id} ist unvollständig und konnte nicht gänzlich eingefügt werden. Überprüfen Sie das Feld „{$a->field}“.';
+$string['datarevisionnotwritten'] = 'Die Revision der geänderten Testdaten ({$a}) konnte nicht geschrieben werden; die Änderung wurde nicht gespeichert.';
+$string['datarevisionunstable'] = 'Die Testdaten ({$a}) haben sich bei jedem Lesen geändert; bitte erneut versuchen.';
 $string['dateparseformat'] = 'Format des Datums';
 $string['dateparseformat_help'] = 'Bitte Datum so wie es im CSV definiert wurde verwenden. Hilfe unter <a href="http://php.net/manual/en/function.date.php">Datumsdokumentation</a> für diese Einstellung.';
 $string['daysago'] = 'Vor {$a} Tagen';
@@ -393,7 +395,6 @@ $string['estimatedbecause:allanswerscorrect'] = 'Sie haben alle Fragen richtig b
 $string['estimatedbecause:allanswersincorrect'] = 'Leider haben Sie alle Fragen falsch beantwortet. Ihre Ergebnisse konnten deshalb nicht zuverlässig
     errechnet werden und wurden geschätzt.';
 $string['estimatedbecause:default'] = 'Ihre Ergebnisse konnten nicht zuverlässig errechnet werden und wurden geschätzt.';
-$string['eventdatarevisionscommitted'] = 'Zwischengespeicherte Testdaten in einer Transaktion geändert';
 $string['eventitemparamintegrityfailed'] = 'Items mit nicht auflösbaren aktiven Parametern aus dem Itempool genommen';
 $string['eventname'] = 'Name des Ereignisses';
 $string['eventnumericfallbackapplied'] = 'Numerische Ersatzregel angewendet';

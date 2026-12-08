@@ -405,20 +405,23 @@ class model_item_param {
      * @return self
      */
     public function save(): self {
-        $record = $this->to_record();
-        if ($this->get_id()) {
-            catquiz::update_item_param($record);
-        } else {
-            $this->id = catquiz::save_item_param($record);
-        }
-        // Issue #146: the pools of the item's scales in this context, no others.
-        \local_catquiz\local\pool_revision::purge_others('changesintestitems');
-        if ($this->contextid) {
-            \local_catquiz\local\pool_revision::params_of_items_changed((int) $this->contextid, [(int) $this->itemid]);
-        } else {
-            \local_catquiz\local\pool_revision::all_changed();
-        }
-        return $this;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () {
+            $record = $this->to_record();
+            if ($this->get_id()) {
+                catquiz::update_item_param($record);
+            } else {
+                $this->id = catquiz::save_item_param($record);
+            }
+            // Issue #146: the pools of the item's scales in this context, no others.
+            \local_catquiz\local\pool_revision::purge_others('changesintestitems');
+            if ($this->contextid) {
+                \local_catquiz\local\pool_revision::params_of_items_changed((int) $this->contextid, [(int) $this->itemid]);
+            } else {
+                \local_catquiz\local\pool_revision::all_changed();
+            }
+            return $this;
+        });
     }
 
     /**

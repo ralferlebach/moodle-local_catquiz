@@ -109,6 +109,9 @@ final class addscalestandarderror_test extends advanced_testcase {
             $this->params[$questionid] = [$difficulty, $discrimination];
         }
         \cache_helper::purge_all();
+        // Issue #179 AK1: the rows are written as by another request, without a writer of the plugin - the next read
+        // is a new logical request (its read boundary and its bases of the item parameters begin anew).
+        \local_catquiz\local\data_revision::begin_request();
         return $questionid;
     }
 

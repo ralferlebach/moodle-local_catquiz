@@ -345,7 +345,7 @@ schreibt seinen Eintrag nach deren Purge. Auch das ist unten rot belegt.
 - **Tabellen- und Sitzungs-Caches:** Nicht revisioniert. Das betrifft `catcontext_table`, das `define_cache` auf
   `catcontexts` nutzt, sowie `adaptivequizattempt`. Pools: siehe §5; sie sind unverändert.
 
-**Vertrag (`classes/local/data_revision.php`):**
+**Vertrag (`classes/local/data_revision.php`), Stand 07.12. – ersetzt durch §6.1c:**
 
 - **Token:** Jede der drei Revisionen ist ein zufälliges Token im Cache der Revisionen (`runtimepoolrevision`, ohne
   statische Beschleunigung). Der Eintrag trägt das Token, unter dem er geladen wurde.
@@ -388,6 +388,153 @@ auf dem Datei-Store 3,2 µs, also etwa 0,2–0,3 ms je Request (unter 1 % von 48
 3 ms je Request (6 %). `get_num_items_for_test()` braucht bei einem Treffer keine Datenbankabfrage mehr. Die
 fachliche Gleichheit ist gezeigt: Golden-Versuch, Schätzer-Aufrufe aller Strategien, Auswahl- und Kontext-Tests sind
 unverändert grün.
+
+### 6.1c Re-Audit 08.12.2026: C179a–c – die Revision ist committed Datenbankzustand (ersetzt den Vertrag in §6.1b)
+
+**Befund des Re-Audits.** Die Revision aus §6.1b lag im Cache selbst, außerhalb der Transaktion der Änderung. Daraus
+ergaben sich drei Wege zu einem alten oder nicht committeten Wert. Alle drei sind auf dem gepushten Stand `3307d4f`
+(5.1 PG) als RED ausgeführt:
+
+| Fall | Weg zum falschen Wert auf dem alten Stand |
+|---|---|
+| C179a | Eine Änderung und der Verlust des Tokens (Purge des Revisions-Caches) während des Ladens: Der Lader gab die Ladung von vor der Änderung zurück. Nach drei instabilen Ladungen gab er die letzte Ladung zurück. |
+| C179b | Ein Writer las in seiner Transaktion den eigenen, nicht committeten Stand und legte ihn unter einem Token in den geteilten Cache, das den Rollback überlebte. |
+| C179c | Datei-Store mit `asyncpurge`, zweite Änderung in derselben Sekunde, das Token konnte nicht geschrieben werden: Der alte Eintrag blieb bis zur Nachschreib-Aufgabe lesbar. |
+
+**Vertrag ab `2026120802` (1.3) bzw. `2026120801` (1.2)** (`classes/local/data_revision.php`):
+
+- **Wahrheit:** Die Tabelle `local_catquiz_datarevision` hat eine Zeile mit je einem zufälligen Token für `dip`, `dts`
+  und `dcc`. Writer schreiben das neue Token **in der Transaktion ihrer Änderung**. Beides wird zusammen committet oder
+  zusammen zurückgerollt. Kann das Token nicht geschrieben werden, scheitert die Änderung (`datarevisionnotwritten` bzw.
+  die DML-Ausnahme). Kein Token liegt mehr im MUC, es gibt keine Nachschreib-Aufgabe und kein Ereignis nach dem Commit.
+- **Writer ohne eigene Transaktion** laufen jetzt in `data_revision::atomic()`. Innerhalb einer Transaktion des
+  Aufrufers starten sie keine geschachtelte. Umgestellt sind 17 Funktionen:
+  - `model_item_param::save`
+  - `model_item_param_list::save_to_db`, `save_or_update_testitem_in_db`
+  - `catscale::add_or_update_testitem_to_scale`, `remove_testitem_from_scale`
+  - `dataapi::create_catscale`, `update_catscale`, `delete_catscale`
+  - `testenvironment::save_or_update`, `catcontext::save_or_update`
+  - die Formulare `edit_catcontext` und `item_model_override_selector`, `catcontext_table::action_deleteitem`
+  - `observer::question_deleted`
+  - die drei Löschfunktionen des Privacy-Providers
+
+  `catquiz::create_items_in_new_context` war schon transaktional. Dort stehen die Revisionen jetzt **vor**
+  `allow_commit()`.
+- **Gefundene Writer-Lücke:** `item_model_override_selector::update_item_activeparam` wechselte das aktive Modell eines
+  Items, ohne irgendetwas zu invalidieren. Jetzt setzt es die Revisionen des Items (`changesintestitems`, Pools des
+  Items).
+- **Lesegrenze (vertraglich):** Ein Leser nimmt einen Cache-Eintrag nur unter dem Token seiner Lesegrenze. Die
+  Lesegrenze ist die committete Zeile. Sie wird einmal je logischem Request gelesen und neu gelesen:
+  - bei einem Web-Request,
+  - bei jedem Engine-Schritt (`catquiz_handler::fetch_question_id()` → `begin_request()`),
+  - in jeder Rechenaufgabe des Plugins,
+  - nach einer eigenen Änderung, nach dem Ende einer eigenen Transaktion,
+  - in langen Prozessen (Cron, CLI, Lab) spätestens nach `BOUNDARYSECONDS` = 10 s.
+- **Lader (C179a):** Er liest die committete Zeile direkt vor und direkt nach dem Laden. Nur bei unverändertem Token
+  ist die Ladung nachweislich ein konsistenter Stand dieser Revision. Sie wird darunter gespeichert, und die Lesegrenze
+  rückt auf sie vor, nie zurück. Ändert sich das Token, lädt er erneut, höchstens `loadattempts` = 3-mal. Danach
+  scheitert der Lesezugriff technisch (`datarevisionunstable`): **keine** Rückgabe einer nicht belegbar konsistenten
+  Ladung, keine Speicherung.
+- **Eigene Transaktion (C179b):** Der Prozess liest seine eigene, nicht committete Änderung aus der Datenbank. Den
+  geteilten Cache lässt er dabei in Ruhe: kein Treffer, kein Eintrag. Nichts Uncommittetes oder Zurückgerolltes
+  erreicht einen anderen Leser. Die Transaktion des PHPUnit-Läufers auf PostgreSQL ist keine eigene Transaktion des
+  Plugins; sie wird über ihren Aufrufer erkannt (`runBare` in 4.5, `setup_test_environment` in 5.x).
+- **Fehlgeschlagenes Token (C179c):** Die Änderung scheitert mit ihm. Kein alter Eintrag bleibt neben einer committeten
+  Änderung lesbar, gleich ob der Purge etwas entfernt hat.
+- **Writer außerhalb des Plugins** (Fragebank-Ereignisse des Kerns, Import-Ereignis): Das Plugin setzt das Token im
+  Observer nach deren Commit. Ab dann lesen alle Leser die Änderung; vorher lesen sie den Stand, den sie vor der
+  Änderung hatten.
+- **Ohne Zeile** (Site vor dem Upgrade-Schritt): Jeder Lesezugriff lädt aus der Datenbank, nichts wird gespeichert. Die
+  nächste Änderung legt die Zeile an.
+- **Unverändert:** Die Purges bleiben, als Aufräumen. Keine globale Sperre, keine Abfrage je Item, kein Core-Patch.
+  Redis bleibt optional.
+
+**Kosten:** Je logischem Request fällt eine Abfrage der Revisionszeile an (Primärschlüssel, eine Zeile). Je
+Fehltreffer kommen zwei weitere hinzu, vor und nach dem Laden. Das Cache-Get des Tokens je Lesezugriff aus §6.1b
+entfällt. Writer schreiben die Zeile in ihrer Transaktion; das ist ein `UPDATE` auf einer Zeile, und gleichzeitige
+Writer serialisieren sich an ihr bis zum Commit. Für die Writer des Plugins ist das hinnehmbar: Es sind
+Verwaltungsvorgänge und Kalibrierungen, kein Pfad eines Versuchs. Die Messwerte stehen in §6.1d.
+
+**Nachweis C179a–c** (Einmalnachweis; die Tests bleiben in der CI; Rohdaten im Nachweis-ZIP `n1208b/c179`):
+
+| Test | `3307d4f` (5.1 PG) | neu: 5.1 PG, 4.5 PG, 4.5 MariaDB, Redis |
+|---|---|---|
+| `test_c179a_a_change_and_a_lost_revision_during_the_load_return_the_committed_state` | rot | grün |
+| `test_c179a_a_load_that_never_settles_is_a_technical_error` | rot | grün |
+| `test_c179b_an_uncommitted_read_of_the_writer_never_reaches_another_reader` (zwei Prozesse, Barrieren) | rot | grün |
+| `test_c179c_a_revision_that_cannot_be_written_leaves_no_old_entry_readable` (Datei-Store `asyncpurge`, dieselbe Sekunde) | rot | grün |
+
+Die bestehenden Tests sind dem neuen Vertrag angepasst:
+
+- „Store nimmt das Token nicht, die Aufgabe schreibt nach" wird zu `test_a_revision_that_cannot_be_written_fails_the_change`.
+- „Fehlendes Token" wird zu `test_without_a_row_of_revisions_nothing_is_cached`.
+- Neu sind `test_a_caller_changing_its_list_does_not_change_the_next_read` (P179) und
+  `test_the_read_boundary_is_a_request_and_at_most_its_seconds`.
+
+**Zahn** (5.1 PG, `c179-zahn-51pg.log`): Jede Sicherung wird einzeln zurückgenommen, und mindestens ein Test wird rot.
+
+| Zurückgenommen | rot |
+|---|---|
+| Token-Vergleich nach dem Laden | C179a (beide), Laden über eine Änderung |
+| technischer Fehler nach `loadattempts` | C179a nie stabil |
+| Umgehung des Caches in eigener Transaktion | C179b |
+| `atomic()` (Writer ohne Transaktion) | C179c, Token nicht schreibbar |
+| Kopie je Aufrufer (P179) | Aufrufer ändert seine Liste |
+| `BOUNDARYSECONDS` | Lesegrenze |
+
+### 6.1d P179 – wiederholte Lesungen der Item-Parameterlisten (#161 AK10, #177 AK13; Einmalnachweis 08.12.2026)
+
+**Befund vorher (R4):** Ein warmer Engine-Request liest dieselben 25 Schlüssel der Item-Parameterlisten 3- bis 5-mal.
+Jede Lesung war ein eigenes Cache-Get mit eigener Deserialisierung: Median 71–80 Lesungen und 3,5–3,9 MB je Request.
+
+**Aufrufvertrag** (alle Aufrufer von `model_item_param_list::get()`/`get_by_questionid()` geprüft):
+
+- `check_item_params` liest nur `count()`.
+- `get_items_for_scale` filtert über `filter_by_componentids` auf einem Klon.
+- `updatepersonability::get_item_param_list` filtert vor Ort (`filter_for_responses` entfernt Einträge aus der Liste).
+- `convert_hashes_to_ids` ändert Parameterobjekte, läuft aber nicht auf Listen aus `get()`.
+
+Ein Aufrufer darf seine Liste und deren Parameter also ändern. Eine geteilte Liste würde den nächsten Aufrufer
+verfälschen.
+
+**Umsetzung:**
+
+- `data_revision::read(..., $copy)` hält je Revision und Schlüssel eine Basis des Requests, unter dem Token der
+  Lesegrenze.
+- Jeder Aufrufer bekommt `$copy(Basis)`, also `model_item_param_list::copy()`: eine neue Liste mit geklonten
+  Parametern, so wie vorher jede Lesung eine eigene deserialisierte Kopie war. Die Basis selbst wird nie herausgegeben.
+- Grenzen der Basen:
+  - Sie gelten nur innerhalb der Lesegrenze. Mit `begin_request()`, einer eigenen Änderung, dem Vorrücken der Grenze
+    oder nach `BOUNDARYSECONDS` verfallen sie.
+  - Es gibt höchstens 64 Basen, älteste zuerst verdrängt. Es gibt keine prozessglobale, unbegrenzte Map.
+  - In einer eigenen Transaktion wird keine Basis gebildet.
+- Zahn: Ohne die Kopie wird `test_a_caller_changing_its_list_does_not_change_the_next_read` rot.
+
+**A/B auf der Golden-Fixture** (alle 12 Fälle des `attempt_trace_golden_test`, 302 Engine-Requests je Lauf, je 3
+Läufe vorher/nachher). Die Sonde lag nur im Spiegel; Rohdaten: Nachweis-ZIP `n1208b/p179/`.
+
+| je warmem Request, Median (Max) | 1.3, 5.1 PG: vorher → nachher | 1.2, 4.5 MariaDB: vorher → nachher |
+|---|---|---|
+| logische Lesungen der Listen | 80 (100) → 80 (100) | 80 (100) → 80 (100) |
+| verschiedene Schlüssel | 25 → 25 | 25 → 25 |
+| Cache-Lesungen (Deserialisierungen) | 80 (100) → 25 (25), **−69 %** | 80 (100) → 25 (25), **−69 %** |
+| gelesene Bytes (serialisiert) | 3,93 MB (4,99) → 1,52 MB (1,76), **−61 %** | 3,93 MB (4,99) → 1,52 MB (1,76), **−61 %** |
+| DB-Abfragen | 33 (59) → 34 (60), +1 (Lesegrenze) | 37 (60) → 38 (61), +1 (Lesegrenze) |
+| Wandzeit | 69,8 ms (213) → 60,5 ms (186), **−13 %** | 77,8 ms (477) → 59,4 ms (227), **−24 %** |
+| PHP-Peak über dem Stand vor dem Request | 4.225 KB (5.247) → 3.530 KB (7.260), **−16 %**; Max +2,0 MB | 4.224 KB (5.247) → 3.527 KB (7.259), **−17 %**; Max +2,0 MB |
+| RSS des Prozesses | 1,395 GB → 1,396 GB | 1,330 GB → 1,331 GB |
+| Summe je Lauf: Cache-Bytes / Wandzeit | 1.103 → 447 MB / 24,7 → 21,3 s | 1.103 → 447 MB / 26,5 → 20,7 s |
+
+**Ergebnis:**
+
+- Fachlich gleich: Alle 12 Golden-Fälle sind vorher und nachher grün (111.962 Assertions). Geprüft sind Aufruf-Trace,
+  Schätzer-Ein- und -Ausgaben aller Strategien, der polytome Versuch, Auswahl, Pilot und Eviction.
+- Der Nutzen ist sicher und belegt. Die Kopie je Aufrufer bleibt, die Deserialisierung je Lesung entfällt.
+- Grenzen:
+  - Der Max-Peak steigt um etwa 2 MB, weil der Request die 25 Basen hält; der Median sinkt.
+  - Die zusätzliche Abfrage der Lesegrenze ist der Preis von C179.
+  - Die Wandzeiten wurden auf einem 2-Kern-Container mit Parallellast gemessen; sie sind Orientierung, kein SLO.
+  - Der RSS ist der des ganzen PHPUnit-Prozesses und je Request nicht verwertbar.
 
 ### 6.2 AK2 von #180 berührt #179: Fehler des Stores beim Schreiben der Revisionen
 

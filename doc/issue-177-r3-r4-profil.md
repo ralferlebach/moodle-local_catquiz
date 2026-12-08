@@ -130,6 +130,9 @@ Schritte.
   - Belegt ist damit wiederholte Arbeit, etwa 46 Lesungen je Request. Ob sie entbehrlich ist, entscheidet das
     Filtervertragsmodell der Aufrufer. Eine Vermeidung bräuchte einen Request-Speicher mit tiefer Kopie je Aufrufer.
   - Das ist ein Umbau im Cache- und Parameterpfad. Er ist nicht ohne Auftrag vorgenommen; der Kandidat ist benannt.
+  - **Nachtrag 08.12.2026 (P179, Abschlussauftrag):** Der Umbau ist beauftragt und umgesetzt. Je Request und
+    Schlüssel gibt es eine Basis mit tiefer Kopie je Aufrufer. A/B auf der Golden-Fixture: Cache-Lesungen 80 → 25 je
+    Request, Bytes 3,9 → 1,5 MB, Goldens unverändert. Details: `doc/issue-179-cache-wettlauf.md` §6.1d.
 - **Finaler numerischer Snapshot** (vergleichbare Definition, `local_catquiz_attempts.json` nach dem Abschluss):
   - Echte Läufe: 625 Antworten → 188–211 KB (abgenommen, #177 §2). Gegen die Baseline von 311 KB aus dem Issue sind
     das −35 %.
