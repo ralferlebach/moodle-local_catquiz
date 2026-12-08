@@ -1,5 +1,20 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026120802, 08.12.2026 abends; Abschlussauftrag nach Re-Audit, Rest-DoDs)
+
+- **Übertragungsrest entfernt:** `classes/event/data_revisions_committed.php` ist seit der Lieferung 2026120802 bzw.
+  2026120801 gelöscht, im gepushten Baum aber stehen geblieben. Der Grund: Die ZIPs wurden über den bestehenden Baum
+  entpackt, und dabei bleiben gelöschte Dateien stehen.
+  - Die Klasse ist verwaist: kein Auslöser, kein Observer, kein Sprachstring.
+  - In der Ereignisliste der Site erschien sie deshalb als `[[eventdatarevisionscommitted]]`.
+  - Der Baum entspricht jetzt dem lokal geprüften Liefercommit.
+  - Die Version steigt nur, damit Moodle beim Upgrade die Klassenliste neu aufbaut. Es gibt keinen Upgrade-Schritt
+    und keine Schemaänderung.
+- **#177 DoD9:** `doc/issue-177-datenmodell.md` §0 und neuer §6a mit der Schema-Migration `local_catquiz_datarevision`,
+  dem Upgrade-Nachweis M179, dem finalen CI-Nachweis und dem Abnahmestand.
+- **CI:** `load-k6-attempts.yml` setzt `DB: pgsql`. Ohne die Variable bricht `moodle-plugin-ci install` mit
+  `DatabaseResolver::resolveDatabase(): null given` ab; so geschehen in den Läufen vom 08.12.2026 abends.
+
 ## 1.2.2 (2026120801, 08.12.2026; Abschlussauftrag vom 08.12.2026, alle AKs und DoDs)
 
 - **#179 AK1, C179a–c (Re-Audit 08.12.2026):** Die Revision der vier Caches ist committed Datenbankzustand, nicht mehr

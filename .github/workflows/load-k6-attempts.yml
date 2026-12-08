@@ -72,6 +72,10 @@ jobs:
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
 
     env:
+      # moodle-plugin-ci install takes the database type from DB; without it the runs of 08.12.2026 stopped
+      # in "Build Moodle, dependencies and plugin" (DatabaseResolver::resolveDatabase(): null given). The
+      # other workflows set it the same way.
+      DB: pgsql
       MOODLE_BRANCH: MOODLE_405_STABLE
       MOODLE_DIR: ${{ github.workspace }}/moodle
       PLAN: ${{ inputs.plan || 'full' }}

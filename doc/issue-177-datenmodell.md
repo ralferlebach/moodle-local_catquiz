@@ -23,9 +23,10 @@ die Themen von DoD9 ab:
 | Golden und gemeinsamer Versuchs-Trace (AK4/DoD3/DoD10) | `issue-177-nachweise.md` §4; `attempt-trace-golden.md` (Trace mit Fraction, QUBA, Gradebook/Completion, Snapshot/Graph, Finalisierung, Pilot/Provenienz, Eviction, wiederholter Slot; alt/neu) |
 | physisches Redo-Wachstum (AK2/DoD6) | Abschlussbericht vom 05.12.2026, Nachweis `177-redo/`: Das Wachstum stammt aus dem Antwortpfad des Benchmarks (`finish_all_questions`), nicht aus dem Plugin. |
 | Upgrade-Nachweis (Wartungsauftrag U1) | CI `Install and upgrade matrix`, Lauf 47983241043 auf `3307d4f`, 5/5 Jobs grün, im Issue am 08.12. als Upgrade-Teil von DoD9 abgenommen |
-| Upgrade-Schritte dieser Runde | `local_catquiz_datarevision` (1.3: 2026120802, 1.2: 2026120801); der Schritt prüft zuerst, ob die Tabelle existiert, und legt die Zeile an. Gespeicherte Versuchsdaten bleiben unberührt. `issue-179-cache-wettlauf.md` §6.1c |
+| Schema-Migration `local_catquiz_datarevision` | Neue Tabelle mit einer Zeile der Revisionen (#179 AK1). Installation: `db/install.xml`, `db/install.php` → `ensure_row()`. Upgrade: 1.2 2026120801, 1.3 2026120802; der Schritt legt die Tabelle nur an, wenn sie fehlt, und die Zeile nur, wenn keine da ist. Gespeicherte Versuchsdaten bleiben unberührt. Details §6a; Design `issue-179-cache-wettlauf.md` §6.1c |
 | Lese-, Cache- und Speicherbudgets der Parameter (AK13) | `issue-177-r3-r4-profil.md` R4; P179 in `issue-179-cache-wettlauf.md` §6.1d |
 | dokumentierte Grenzen | dieses Dokument §8; `issue-177-nachweise.md` §7; `issue-161-abschluss.md` §4 (SLO als offenes Betriebsziel) |
+| Abnahmestand (DoD9/DoD10, 08.12.2026) | §6a: Push-CI `48109310787` (1.3) und `48110506717` (1.2) grün; Upgrade-Nachweis M179 beider Linien; Betreiber-Lauf `Install and upgrade matrix` auf den finalen Pins |
 
 **Korrektur aus dem Golden-Trace (05.12.2026):** Nach einer Eviction des Caches mitten im Versuch las die Engine die
 gespeicherten Schätzungen anders ein als vor der Eviction. Daraus entstanden zwei Fehler:
@@ -280,6 +281,58 @@ Reihenfolge für ein Rollout:
    1. Wartungsmodus;
    2. `--rollback --execute`;
    3. Code zurück und Version höher, oder DB zurück.
+
+## 6a. Schema-Migration `local_catquiz_datarevision` und Abnahmestand (08.12.2026)
+
+**Was die Migration tut:**
+
+- Neue Tabelle `local_catquiz_datarevision`: eine Zeile, die Spalten `itemparams`, `testscales` und `catcontexts`
+  (je ein zufälliges Token, `char(16)`, NOT NULL ohne Default) und `timemodified`.
+- Sie ist die committete Revision der vier Caches (#179 AK1, `issue-179-cache-wettlauf.md` §6.1c).
+- Neuinstallation: `install.xml` legt die Tabelle an, `install.php` die Zeile (`data_revision::ensure_row()`).
+- Upgrade:
+  - 1.2: Schritt 2026120801.
+  - 1.3: Schritt 2026120802.
+  - Jeder Schritt legt die Tabelle nur an, wenn sie fehlt, und die Zeile nur, wenn keine da ist. Beim Linienwechsel
+    1.2 → 1.3 findet der Schritt 2026120802 die Tabelle aus 2026120801 vor und lässt sie stehen.
+- Keine bestehende Tabelle und keine gespeicherte Zeile wird geändert.
+- **Rückweg:** Ein Downgrade braucht wie bisher die DB von vorher (§6). Die Tabelle stört älteren Code nicht; er liest
+  sie nicht.
+- **Ohne Zeile** (eine Site zwischen Code-Update und Upgrade): Jeder Lesezugriff lädt aus der Datenbank, nichts wird
+  gespeichert. Die nächste Änderung legt die Zeile an.
+
+**Nachweis M179** (Einmalnachweis in der Entwicklung, 08.12.2026):
+
+- In-Line-Upgrade auf je einer isolierten Site mit synthetischem Bestand (je 5 Zeilen in jeder Tabelle von Engine,
+  Host und Adapter).
+- Pins: Host `06b68d6f`/`d4139530`, Adapter `bdb34b5b`/`4b23376d`.
+
+| Linie | Von → nach | Vorher | `upgrade.php` | Nachher | Bestand | Idempotenz | Lese-/Schreibpfad |
+|---|---|---|---|---|---|---|---|
+| 1.2, Moodle 4.5.16, MariaDB | `888cec11` (2026120800) → `db5f6445` (2026120801) | keine Tabelle | Exit 0 | 2026120801; Tabelle da; genau eine Zeile, drei nichtleere Tokens | Fingerprints der 20 Tabellen von Engine, Host und Adapter unverändert | 2. `upgrade.php` Exit 0, „No upgrade needed"; `ensure_row()` erneut; Zustand und Tokens identisch | OK: Lesen, Treffer im nächsten Request, Änderung → neues Token → Neuladen |
+| 1.3, Moodle 5.1.9, PostgreSQL 16 | `3307d4f7` (2026120801) → `1140b0b6` (2026120802) | keine Tabelle | Exit 0 | 2026120802; Tabelle da; genau eine Zeile, drei nichtleere Tokens | Fingerprints der 21 Tabellen unverändert | wie 1.2 | OK, wie 1.2 |
+
+Die Rohprotokolle liegen im Nachweis-ZIP der Runde (`m179/`). Den Linienwechsel 1.2 → 1.3 mit vorhandener Tabelle
+prüft der Betreiber-Lauf `Install and upgrade matrix` auf den finalen Pins (`catquiz13_ref=1140b0b6…`,
+`catquiz12_ref=db5f6445…`). Den alten Lauf `47983241043` auf `3307d4f` (U1, 5/5) ersetzt er nicht, er ergänzt ihn um
+die neue Tabelle.
+
+**Finaler CI-Nachweis:**
+
+| Linie | Push-Lauf | Ergebnis |
+|---|---|---|
+| 1.3 `1140b0b6` | [48109310787](https://github.com/ralferlebach/moodle-local_catquiz/actions/runs/48109310787) | `CI complete` grün (Versuch 2). In Versuch 1 lief `PHPUnit / MOODLE_503_STABLE / PHP 8.3 / pgsql` ins Limit des PHPUnit-Schritts; derselbe Job war im Versuch 2 grün (44 min). Die Ursache ist offen (Abschlussbericht vom 08.12. abends). |
+| 1.2 `db5f6445` | [48110506717](https://github.com/ralferlebach/moodle-local_catquiz/actions/runs/48110506717) | grün, 12/12 |
+
+**Abnahmestand 08.12.2026:**
+
+- Alle AKs von #177 sind abgenommen, ebenso DoD6.
+- DoD10 ist der CI-Evidenz oben zugeordnet.
+- DoD9 umfasst diese Dokumentation, M179 und den Betreiber-Lauf.
+- Nachfolgestand 1.3 2026120803 / 1.2 2026120802:
+  - Er entfernt die beim Übertragen stehen gebliebene, verwaiste Klasse `data_revisions_committed`; siehe CHANGELOG.
+  - Er ergänzt diese Dokumentation und `DB: pgsql` im k6-Workflow.
+  - Er enthält keinen Upgrade-Schritt und keine Schemaänderung. Die Migration oben bleibt die geprüfte.
 
 ## 7. Privacy, Backup
 
