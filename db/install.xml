@@ -357,5 +357,17 @@
         <INDEX NAME="timecreated" UNIQUE="false" FIELDS="timecreated"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="local_catquiz_datarevision" COMMENT="Issue #179 AK1 (option C, 08.12.2026): the committed revisions of the cached data an attempt computes with - one row. Writers set a new token in the transaction of their change; a cached entry is read only under the committed token of the read boundary of the request (local_catquiz\local\data_revision).">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="itemparams" TYPE="char" LENGTH="16" NOTNULL="true" SEQUENCE="false" COMMENT="Revision of catquiz_item_params."/>
+        <FIELD NAME="testscales" TYPE="char" LENGTH="16" NOTNULL="true" SEQUENCE="false" COMMENT="Revision of cattest_active_scales and catscales_num_items."/>
+        <FIELD NAME="catcontexts" TYPE="char" LENGTH="16" NOTNULL="true" SEQUENCE="false" COMMENT="Revision of catcontexts."/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+    </TABLE>
   </TABLES>
 </XMLDB>

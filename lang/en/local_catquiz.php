@@ -295,6 +295,8 @@ $string['csvimportwarnings'] = 'Warnings';
 $string['currentability'] = 'Your ability score';
 $string['currentabilityfellowstudents'] = 'Average';
 $string['dataincomplete'] = 'Record with componentid {$a->id} is incomplete and could not be treated entirely. Check field “{$a->field}”.';
+$string['datarevisionnotwritten'] = 'The revision of the changed test data ({$a}) could not be written; the change was not saved.';
+$string['datarevisionunstable'] = 'The test data ({$a}) changed during every read; please try again.';
 $string['dateparseformat'] = 'Date parse format';
 $string['dateparseformat_help'] = 'Please use the date format like specified in your CSV file (j.n.Y H:i:s). More information at <a href="http://php.net/manual/en/function.date.php">that resource</a>.';
 $string['daysago'] = '{$a} days ago';
@@ -389,7 +391,6 @@ $string['errorupperlimitvalue'] = 'Upper limit value has to be larger than lower
 $string['estimatedbecause:allanswerscorrect'] = 'Congratulations! You answered all question correctly! Unfortunately, your results could therefore not be calculated reliably and were estimated.';
 $string['estimatedbecause:allanswersincorrect'] = 'Your results could not be calculated reliably and were estimated, because you answered all questions incorrectly.';
 $string['estimatedbecause:default'] = 'Your results could not be calculated reliably and were estimated.';
-$string['eventdatarevisionscommitted'] = 'Cached test data changed in a transaction';
 $string['eventitemparamintegrityfailed'] = 'Items with unresolvable active parameters left out of the item pool';
 $string['eventname'] = 'Event name';
 $string['eventnumericfallbackapplied'] = 'Numeric fallback applied';

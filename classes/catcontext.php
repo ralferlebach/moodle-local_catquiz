@@ -226,46 +226,48 @@ class catcontext {
      * @return void
      */
     public function save_or_update(?stdClass $newrecord = null) {
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($newrecord) {
+            global $DB, $USER;
 
-        global $DB, $USER;
+            if ($newrecord) {
+                $this->apply_values($newrecord);
+            }
 
-        if ($newrecord) {
-            $this->apply_values($newrecord);
-        }
+            $this->timemodified = time();
+            $this->usermodified = $USER->id;
 
-        $this->timemodified = time();
-        $this->usermodified = $USER->id;
+            if (!empty($this->id)) {
+                $DB->update_record('local_catquiz_catcontext', $this->return_as_class());
 
-        if (!empty($this->id)) {
-            $DB->update_record('local_catquiz_catcontext', $this->return_as_class());
+                // Trigger context updated event.
+                $event = context_updated::create([
+                    'objectid' => $this->id,
+                    'context' => \context_system::instance(),
+                    'other' => [
+                        'contextname' => $this->name,
+                        'contextid' => $this->id,
+                        'contextobjectcallback' => 'local_catquiz\local\classes\catcontext::return_as_class',
+                    ],
+                    ]);
+                $event->trigger();
+            } else {
+                $this->id = $DB->insert_record('local_catquiz_catcontext', $this->return_as_class());
 
-            // Trigger context updated event.
-            $event = context_updated::create([
-                'objectid' => $this->id,
-                'context' => \context_system::instance(),
-                'other' => [
-                    'contextname' => $this->name,
-                    'contextid' => $this->id,
-                    'contextobjectcallback' => 'local_catquiz\local\classes\catcontext::return_as_class',
-                ],
-                ]);
-            $event->trigger();
-        } else {
-            $this->id = $DB->insert_record('local_catquiz_catcontext', $this->return_as_class());
-
-            // Trigger context created event.
-            $event = context_created::create([
-                'objectid' => $this->id,
-                'context' => \context_system::instance(),
-                'other' => [
-                    'contextname' => $this->name,
-                    'contextid' => $this->id,
-                    'contextobjectcallback' => 'local_catquiz\local\classes\catcontext::return_as_class',
-                ],
-                ]);
-            $event->trigger();
-        }
-        \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
+                // Trigger context created event.
+                $event = context_created::create([
+                    'objectid' => $this->id,
+                    'context' => \context_system::instance(),
+                    'other' => [
+                        'contextname' => $this->name,
+                        'contextid' => $this->id,
+                        'contextobjectcallback' => 'local_catquiz\local\classes\catcontext::return_as_class',
+                    ],
+                    ]);
+                $event->trigger();
+            }
+            \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
+        });
     }
 
     /**

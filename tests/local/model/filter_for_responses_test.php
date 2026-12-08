@@ -107,6 +107,7 @@ final class filter_for_responses_test extends \advanced_testcase {
         $this->resetAfterTest();
         $ids = range(500001, 500050);
         $scales = [71, 72];
+        \local_catquiz\local\data_revision::begin_request();
         $cache = \cache::make('local_catquiz', 'catquiz_item_params');
         // Issue #179 AK1: the entry as the cache holds it - under the revision of the item parameters of now.
         $cache->set(sprintf('itemparams_%s_%s_%s', 33, '', hash('crc32', implode('_', $scales))), [

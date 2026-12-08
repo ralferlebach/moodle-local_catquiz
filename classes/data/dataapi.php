@@ -362,57 +362,60 @@ class dataapi {
      * @return int 0 if name already exists
      */
     public static function create_catscale(catscale_structure $catscale): int {
-        global $DB;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($catscale) {
+            global $DB;
 
-        $isroot = intval($catscale->parentid) === 0;
-        $contextmissing = !empty($catscale->contextid)
-            && !$DB->record_exists('local_catquiz_catcontext', ['id' => $catscale->contextid]);
-        if ($isroot && $contextmissing) {
-            throw new moodle_exception('invalidcatcontext', 'local_catquiz');
-        }
-        if (!$isroot && empty($catscale->contextid)) {
-            // Issue #81: a subscale has no context of its own - it uses the one of its root. The form sends 0.
-            $catscale->contextid = null;
-        }
-
-        // Issue #81: the scale and its context are created together or not at all. The context is stored
-        // first, so the scale is never written with context 0 - not even inside the transaction - and a
-        // failure on either side rolls both back.
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            if ($isroot && empty($catscale->contextid)) {
-                $catcontext = self::store_auto_context((string) $catscale->name);
-                $catscale->contextid = (int) $catcontext->id;
+            $isroot = intval($catscale->parentid) === 0;
+            $contextmissing = !empty($catscale->contextid)
+                && !$DB->record_exists('local_catquiz_catcontext', ['id' => $catscale->contextid]);
+            if ($isroot && $contextmissing) {
+                throw new moodle_exception('invalidcatcontext', 'local_catquiz');
             }
-            $id = $DB->insert_record('local_catquiz_catscales', $catscale, true);
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            if ($isroot && isset($catcontext)) {
+            if (!$isroot && empty($catscale->contextid)) {
+                // Issue #81: a subscale has no context of its own - it uses the one of its root. The form sends 0.
                 $catscale->contextid = null;
             }
-            // Rethrows.
-            $transaction->rollback($e);
-        }
 
-        if (isset($catcontext)) {
-            catcontext::store_context_as_singleton($catcontext, $id);
-        }
+            // Issue #81: the scale and its context are created together or not at all. The context is stored
+            // first, so the scale is never written with context 0 - not even inside the transaction - and a
+            // failure on either side rolls both back.
+            $transaction = $DB->start_delegated_transaction();
+            try {
+                if ($isroot && empty($catscale->contextid)) {
+                    $catcontext = self::store_auto_context((string) $catscale->name);
+                    $catscale->contextid = (int) $catcontext->id;
+                }
+                $id = $DB->insert_record('local_catquiz_catscales', $catscale, true);
+                $transaction->allow_commit();
+            } catch (\Throwable $e) {
+                if ($isroot && isset($catcontext)) {
+                    $catscale->contextid = null;
+                }
+                // Rethrows.
+                $transaction->rollback($e);
+            }
 
-        // Trigger catscale created event - after the commit, so no observer sees a scale that is rolled back.
-        $event = catscale_created::create([
-            'objectid' => $id,
-            'context' => context_system::instance(),
-            'other' => [
-                'scalename' => $catscale->name,
-                'catscaleid' => $id,
-                'catscale' => $catscale,
-                'catcontext' => $catcontext ?? null,
-            ],
-            ]);
-        $event->trigger();
+            if (isset($catcontext)) {
+                catcontext::store_context_as_singleton($catcontext, $id);
+            }
 
-        self::invalidate_catscale_caches((int) $id);
-        return $id;
+            // Trigger catscale created event - after the commit, so no observer sees a scale that is rolled back.
+            $event = catscale_created::create([
+                'objectid' => $id,
+                'context' => context_system::instance(),
+                'other' => [
+                    'scalename' => $catscale->name,
+                    'catscaleid' => $id,
+                    'catscale' => $catscale,
+                    'catcontext' => $catcontext ?? null,
+                ],
+                ]);
+            $event->trigger();
+
+            self::invalidate_catscale_caches((int) $id);
+            return $id;
+        });
     }
 
     /**
@@ -424,21 +427,24 @@ class dataapi {
      *
      */
     public static function delete_catscale(int $catscaleid): array {
-        global $DB;
-        // Issue #52: the children are asked of the database, not of a cache that may not know them yet.
-        if ($DB->record_exists('local_catquiz_catscales', ['parentid' => $catscaleid])) {
-            return [
-                'success' => false,
-                'message' => get_string('cannotdeletescalewithchildren', 'local_catquiz'),
-            ];
-        }
-        $result = $DB->delete_records('local_catquiz_catscales', ['id' => $catscaleid]);
-        self::invalidate_catscale_caches($catscaleid);
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($catscaleid) {
+            global $DB;
+            // Issue #52: the children are asked of the database, not of a cache that may not know them yet.
+            if ($DB->record_exists('local_catquiz_catscales', ['parentid' => $catscaleid])) {
+                return [
+                    'success' => false,
+                    'message' => get_string('cannotdeletescalewithchildren', 'local_catquiz'),
+                ];
+            }
+            $result = $DB->delete_records('local_catquiz_catscales', ['id' => $catscaleid]);
+            self::invalidate_catscale_caches($catscaleid);
 
-        return $result ? ['success' => true] : [
-            'success' => false,
-            'message' => get_string('cannotdeletescale', 'local_catquiz'),
-        ];
+            return $result ? ['success' => true] : [
+                'success' => false,
+                'message' => get_string('cannotdeletescale', 'local_catquiz'),
+            ];
+        });
     }
 
     /**
@@ -473,91 +479,94 @@ class dataapi {
      * @return bool
      */
     public static function update_catscale($catscale): bool {
-        global $DB, $USER;
-        if (!isset($catscale->id)) {
-            throw new moodle_exception('noidset', 'local_catquiz');
-        }
-
-        $oldrecord = $DB->get_record('local_catquiz_catscales', ['id' => $catscale->id]);
-        // Issue #52: a scale cannot become a child of itself or of one of its descendants - the tree would
-        // become a cycle and every walk through it endless.
-        if (isset($catscale->parentid) && (int) $catscale->parentid !== 0) {
-            $descendants = catscale::get_subscale_ids((int) $catscale->id);
-            $newparent = (int) $catscale->parentid;
-            if ($newparent === (int) $catscale->id || in_array($newparent, array_map('intval', $descendants), true)) {
-                throw new moodle_exception('cannotmovescaleintoitself', 'local_catquiz');
-            }
-        }
-
-        // Issue #81: context 0 is no context. The form offers it as "New default context for scale": a root
-        // scale gets a new context of its own, as on creation, instead of pointing to nothing (and falling
-        // back to the global default context). A subscale stores none - it uses the context of its root.
-        // A null context (a webservice update that does not carry one) is left as it is.
-        $parentgiven = isset($catscale->parentid) && (int) $catscale->parentid >= 0;
-        $isroot = $parentgiven ? (int) $catscale->parentid === 0 : (int) ($oldrecord->parentid ?? 0) === 0;
-        $contextgiven = property_exists($catscale, 'contextid') && $catscale->contextid !== null;
-        $newcontext = $contextgiven && empty($catscale->contextid) && $isroot;
-        $nocontext = $contextgiven && empty($catscale->contextid) && !$isroot;
-        if ($nocontext) {
-            $catscale->contextid = null;
-        }
-        if (!empty($catscale->contextid) && !$DB->record_exists('local_catquiz_catcontext', ['id' => $catscale->contextid])) {
-            throw new moodle_exception('invalidcatcontext', 'local_catquiz');
-        }
-
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            if ($newcontext) {
-                $name = (string) ($catscale->name ?? $oldrecord->name ?? '');
-                $catscale->contextid = (int) self::create_new_context_for_scale($catscale->id, $name, '', true, false)->id;
-            }
-            // If the context of the scale was changed, we have to update the active item params.
-            // Only migrate when a (non-null) new context was actually supplied: a webservice
-            // update that does not carry a contextid must not trigger a context migration.
-            if (!empty($catscale->contextid) && $oldrecord->contextid != $catscale->contextid) {
-                $repo = new catquiz();
-                $repo->create_items_in_new_context($catscale->contextid, $oldrecord->contextid);
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($catscale) {
+            global $DB, $USER;
+            if (!isset($catscale->id)) {
+                throw new moodle_exception('noidset', 'local_catquiz');
             }
 
-            $record = (object) get_object_vars($catscale);
-            if (!$nocontext && property_exists($record, 'contextid') && $record->contextid === null) {
-                // Not carried: the stored context stays.
-                unset($record->contextid);
+            $oldrecord = $DB->get_record('local_catquiz_catscales', ['id' => $catscale->id]);
+            // Issue #52: a scale cannot become a child of itself or of one of its descendants - the tree would
+            // become a cycle and every walk through it endless.
+            if (isset($catscale->parentid) && (int) $catscale->parentid !== 0) {
+                $descendants = catscale::get_subscale_ids((int) $catscale->id);
+                $newparent = (int) $catscale->parentid;
+                if ($newparent === (int) $catscale->id || in_array($newparent, array_map('intval', $descendants), true)) {
+                    throw new moodle_exception('cannotmovescaleintoitself', 'local_catquiz');
+                }
             }
-            $result = $DB->update_record('local_catquiz_catscales', $record);
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            // Rethrows.
-            $transaction->rollback($e);
-        }
 
-        $context = context_system::instance();
-
-        // After the commit (issue #81): no observer sees a change that is rolled back.
-        $event = catscale_updated::create([
-            'objectid' => $catscale->id,
-            'context' => $context,
-            'userid' => $USER->id, // The user who did cancel.
-            'other' => [
-                'catscaleid' => $catscale->id,
-            ],
-        ]);
-        $event->trigger();
-
-        self::invalidate_catscale_caches((int) $catscale->id);
-
-        // Issue #86: the feedback ranges of the tests of a global scale end at its limits.
-        $limitsgiven = property_exists($catscale, 'minscalevalue') || property_exists($catscale, 'maxscalevalue');
-        if ($isroot && $limitsgiven && $oldrecord) {
-            $new = $DB->get_record('local_catquiz_catscales', ['id' => $catscale->id], 'minscalevalue, maxscalevalue');
-            if (
-                (float) $new->minscalevalue !== (float) $oldrecord->minscalevalue
-                || (float) $new->maxscalevalue !== (float) $oldrecord->maxscalevalue
-            ) {
-                \local_catquiz\local\feedback_limits::align_tests_of_scale((int) $catscale->id);
+            // Issue #81: context 0 is no context. The form offers it as "New default context for scale": a root
+            // scale gets a new context of its own, as on creation, instead of pointing to nothing (and falling
+            // back to the global default context). A subscale stores none - it uses the context of its root.
+            // A null context (a webservice update that does not carry one) is left as it is.
+            $parentgiven = isset($catscale->parentid) && (int) $catscale->parentid >= 0;
+            $isroot = $parentgiven ? (int) $catscale->parentid === 0 : (int) ($oldrecord->parentid ?? 0) === 0;
+            $contextgiven = property_exists($catscale, 'contextid') && $catscale->contextid !== null;
+            $newcontext = $contextgiven && empty($catscale->contextid) && $isroot;
+            $nocontext = $contextgiven && empty($catscale->contextid) && !$isroot;
+            if ($nocontext) {
+                $catscale->contextid = null;
             }
-        }
-        return $result;
+            if (!empty($catscale->contextid) && !$DB->record_exists('local_catquiz_catcontext', ['id' => $catscale->contextid])) {
+                throw new moodle_exception('invalidcatcontext', 'local_catquiz');
+            }
+
+            $transaction = $DB->start_delegated_transaction();
+            try {
+                if ($newcontext) {
+                    $name = (string) ($catscale->name ?? $oldrecord->name ?? '');
+                    $catscale->contextid = (int) self::create_new_context_for_scale($catscale->id, $name, '', true, false)->id;
+                }
+                // If the context of the scale was changed, we have to update the active item params.
+                // Only migrate when a (non-null) new context was actually supplied: a webservice
+                // update that does not carry a contextid must not trigger a context migration.
+                if (!empty($catscale->contextid) && $oldrecord->contextid != $catscale->contextid) {
+                    $repo = new catquiz();
+                    $repo->create_items_in_new_context($catscale->contextid, $oldrecord->contextid);
+                }
+
+                $record = (object) get_object_vars($catscale);
+                if (!$nocontext && property_exists($record, 'contextid') && $record->contextid === null) {
+                    // Not carried: the stored context stays.
+                    unset($record->contextid);
+                }
+                $result = $DB->update_record('local_catquiz_catscales', $record);
+                $transaction->allow_commit();
+            } catch (\Throwable $e) {
+                // Rethrows.
+                $transaction->rollback($e);
+            }
+
+            $context = context_system::instance();
+
+            // After the commit (issue #81): no observer sees a change that is rolled back.
+            $event = catscale_updated::create([
+                'objectid' => $catscale->id,
+                'context' => $context,
+                'userid' => $USER->id, // The user who did cancel.
+                'other' => [
+                    'catscaleid' => $catscale->id,
+                ],
+            ]);
+            $event->trigger();
+
+            self::invalidate_catscale_caches((int) $catscale->id);
+
+            // Issue #86: the feedback ranges of the tests of a global scale end at its limits.
+            $limitsgiven = property_exists($catscale, 'minscalevalue') || property_exists($catscale, 'maxscalevalue');
+            if ($isroot && $limitsgiven && $oldrecord) {
+                $new = $DB->get_record('local_catquiz_catscales', ['id' => $catscale->id], 'minscalevalue, maxscalevalue');
+                if (
+                    (float) $new->minscalevalue !== (float) $oldrecord->minscalevalue
+                    || (float) $new->maxscalevalue !== (float) $oldrecord->maxscalevalue
+                ) {
+                    \local_catquiz\local\feedback_limits::align_tests_of_scale((int) $catscale->id);
+                }
+            }
+            return $result;
+        });
     }
 
     /**

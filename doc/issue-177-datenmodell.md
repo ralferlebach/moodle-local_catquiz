@@ -4,7 +4,7 @@ Gilt für beide Linien: 1.3 (`migration-zu-moodle-5.x`, 1.3.2 = 2026112703) und 
 1.2.2 = 2026112702). `progress.php` ist in beiden Linien gleich. Feldinventur: `doc/issue-177-feldinventur.md`.
 Entscheidungen: `doc/entscheidungen-2026-11-21.md` (4–8, 12). Messung: `doc/issue-177-nachweise.md`.
 
-## 0. Abschluss-Index (DoD9, Stand 05.12.2026)
+## 0. Abschluss-Index (DoD9, Stand 08.12.2026)
 
 Die Dokumentation von #177 besteht aus vier Dokumenten und zwei Ergänzungen vom 04./05.12.2026. Gemeinsam decken sie
 die Themen von DoD9 ab:
@@ -22,7 +22,10 @@ die Themen von DoD9 ab:
 | aktuelle Namen umbenannter Skalen | dieses Dokument §4 („Texte (D)“) |
 | Golden und gemeinsamer Versuchs-Trace (AK4/DoD3/DoD10) | `issue-177-nachweise.md` §4; `attempt-trace-golden.md` (Trace mit Fraction, QUBA, Gradebook/Completion, Snapshot/Graph, Finalisierung, Pilot/Provenienz, Eviction, wiederholter Slot; alt/neu) |
 | physisches Redo-Wachstum (AK2/DoD6) | Abschlussbericht vom 05.12.2026, Nachweis `177-redo/`: Das Wachstum stammt aus dem Antwortpfad des Benchmarks (`finish_all_questions`), nicht aus dem Plugin. |
-| dokumentierte Grenzen | dieses Dokument §8; `issue-177-nachweise.md` §7 |
+| Upgrade-Nachweis (Wartungsauftrag U1) | CI `Install and upgrade matrix`, Lauf 47983241043 auf `3307d4f`, 5/5 Jobs grün, im Issue am 08.12. als Upgrade-Teil von DoD9 abgenommen |
+| Upgrade-Schritte dieser Runde | `local_catquiz_datarevision` (1.3: 2026120802, 1.2: 2026120801); der Schritt prüft zuerst, ob die Tabelle existiert, und legt die Zeile an. Gespeicherte Versuchsdaten bleiben unberührt. `issue-179-cache-wettlauf.md` §6.1c |
+| Lese-, Cache- und Speicherbudgets der Parameter (AK13) | `issue-177-r3-r4-profil.md` R4; P179 in `issue-179-cache-wettlauf.md` §6.1d |
+| dokumentierte Grenzen | dieses Dokument §8; `issue-177-nachweise.md` §7; `issue-161-abschluss.md` §4 (SLO als offenes Betriebsziel) |
 
 **Korrektur aus dem Golden-Trace (05.12.2026):** Nach einer Eviction des Caches mitten im Versuch las die Engine die
 gespeicherten Schätzungen anders ein als vor der Eviction. Daraus entstanden zwei Fehler:

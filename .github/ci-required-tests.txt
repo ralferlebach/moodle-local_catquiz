@@ -85,7 +85,14 @@ data_revision_test::test_a_second_change_in_the_same_second_is_read_with_asyncpu
 data_revision_test::test_an_entry_loaded_before_the_commit_is_not_read_after_it  # #179 AK1 load before the commit, real processes
 data_revision_test::test_a_change_rolled_back_leaves_the_committed_state  # #179 AK1 rollback
 data_revision_test::test_a_change_during_the_load_is_loaded_again  # #179 AK1 loader across a change
-data_revision_test::test_a_change_the_store_does_not_take_is_written_by_the_task  # #179 AK1 token not taken
+data_revision_test::test_a_revision_that_cannot_be_written_fails_the_change  # #179 AK1 (08.12.) revision and change in one transaction
+data_revision_test::test_without_a_row_of_revisions_nothing_is_cached  # #179 AK1 (08.12.) no revision row: nothing cached
+data_revision_test::test_a_caller_changing_its_list_does_not_change_the_next_read  # #161 AK10/#177 AK13 P179 copy per caller
+data_revision_test::test_the_read_boundary_is_a_request_and_at_most_its_seconds  # #179 AK1 (08.12.) read boundary
+data_revision_test::test_c179a_a_change_and_a_lost_revision_during_the_load_return_the_committed_state  # #179 C179a
+data_revision_test::test_c179a_a_load_that_never_settles_is_a_technical_error  # #179 C179a bounded retry, technical error
+data_revision_test::test_c179b_an_uncommitted_read_of_the_writer_never_reaches_another_reader  # #179 C179b real processes
+data_revision_test::test_c179c_a_revision_that_cannot_be_written_leaves_no_old_entry_readable  # #179 C179c asyncpurge, same second
 data_revision_test::test_the_writers_change_their_revisions  # #179 AK1 writers
 data_revision_test::test_the_entries_keep_their_scope  # #179 AK1 scope
 attempt_trace_golden_test::test_the_trace_of_a_polytomous_attempt  # R2 (07.12.2026): polytomous attempt golden, GRM and PCM families

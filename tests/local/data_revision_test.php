@@ -128,6 +128,7 @@ final class data_revision_test extends advanced_testcase {
         data_revision::$afterload = null;
         data_revision::$writer = null;
         data_revision::$loadattempts = 3;
+        data_revision::begin_request();
         foreach (array_keys(data_revision::$stats) as $name) {
             data_revision::$stats[$name] = 0;
         }
@@ -213,10 +214,12 @@ final class data_revision_test extends advanced_testcase {
     }
 
     /**
-     * A new request: the stores are created again and find the directory of the last purge (initialise()).
+     * A new request: the stores are created again and find the directory of the last purge (initialise()), and the read
+     * boundary of the revisions is read again.
      */
     private function next_request(): void {
         \cache_factory::instance()->reset_cache_instances();
+        data_revision::begin_request();
     }
 
     /**
@@ -317,10 +320,9 @@ final class data_revision_test extends advanced_testcase {
     }
 
     /**
-     * A change in a database transaction: a reader in another process loads before the commit - the change is not yet
-     * visible to it - and stores under the revision the writer has written inside the transaction. After the commit the
-     * reader of the next request reads the change: the revision is written once more after the commit. RED before (and
-     * without the event after the commit): the value of before the change, from the cache.
+     * A change in a database transaction: a reader in another process loads before the commit - neither the change nor
+     * its revision is visible to it - and stores under the committed revision. After the commit the reader of the next
+     * request reads the change: the revision was committed with it.
      */
     public function test_an_entry_loaded_before_the_commit_is_not_read_after_it(): void {
         $this->require_concurrent_processes();
@@ -340,7 +342,7 @@ final class data_revision_test extends advanced_testcase {
             $before = $this->read_difficulty();
             $this->signal('read');
             $this->wait_for('committed');
-            \cache_factory::instance()->reset_cache_instances();
+            $this->next_request();
             return ['before' => $before, 'after' => $this->read_difficulty()];
         });
         $this->assertSame(['ok' => 'committed'], $answers[0]);
@@ -373,7 +375,7 @@ final class data_revision_test extends advanced_testcase {
             $before = $this->read_difficulty();
             $this->signal('read');
             $this->wait_for('rolledback');
-            \cache_factory::instance()->reset_cache_instances();
+            $this->next_request();
             return ['before' => $before, 'after' => $this->read_difficulty()];
         });
         $this->assertSame(['ok' => 'rolled back'], $answers[0]);
@@ -404,77 +406,98 @@ final class data_revision_test extends advanced_testcase {
         $this->assertSame(1, data_revision::$stats['changed']);
         $this->assertSame(1, data_revision::$stats['stored']);
         $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12);
-        $this->assertSame(1, data_revision::$stats['hit']);
-    }
-
-    /**
-     * The data changes during every load: after loadattempts loads the last one is returned - read from the database
-     * after the change before it - and nothing is stored.
-     */
-    public function test_a_load_that_never_settles_is_returned_and_not_stored(): void {
-        $n = 0;
-        data_revision::$afterload = function () use (&$n) {
-            $n++;
-            model_item_param::get($this->paramid)->set_difficulty((float) $n)->save();
-        };
-        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12, 'The load after the second change.');
-        $this->assertSame(3, data_revision::$stats['load']);
-        $this->assertSame(0, data_revision::$stats['stored']);
-        $this->assertSame(1, data_revision::$stats['unstable']);
-        data_revision::$afterload = null;
-        $this->assertEqualsWithDelta(3.0, $this->read_difficulty(), 1e-12, 'Then the state of now.');
-    }
-
-    /**
-     * The store does not take the tokens of a change: the change is queued for the task of the revisions, and until it
-     * has run nothing is stored under a revision the store did not take. The task writes them.
-     */
-    public function test_a_change_the_store_does_not_take_is_written_by_the_task(): void {
-        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
-        data_revision::$writer = fn(array $tokens) => 0;
-        model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
-        $this->assertDebuggingCalled('local_catquiz: data revisions written again later (issue #179): dip,dts');
-        $this->assertSame(1, data_revision::$stats['deferred']);
-        $tasks = \core\task\manager::get_adhoc_tasks(\local_catquiz\task\pool_revision_rebump::class);
-        $queued = [];
-        foreach ($tasks as $task) {
-            $queued = array_merge($queued, (array) $task->get_custom_data()->keys);
-        }
-        $this->assertContains(data_revision::ITEMPARAMS, $queued);
-        // The purge of the writer emptied the default store: the reader loads the change.
+        $this->assertSame(1, data_revision::$stats['reused'], 'The same request: a copy of its base.');
+        $this->next_request();
         $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12);
-        $before = data_revision::current(data_revision::ITEMPARAMS);
-        data_revision::$writer = null;
-        $this->runAdhocTasks(\local_catquiz\task\pool_revision_rebump::class);
-        $this->assertNotSame($before, data_revision::current(data_revision::ITEMPARAMS), 'The task wrote a new revision.');
-        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12, 'After the task: the change.');
+        $this->assertSame(1, data_revision::$stats['hit'], 'The next request: a hit of the cache.');
     }
 
     /**
-     * A token missing (a purge of the revisions, an eviction) is created by the reader; a reader whose token the store
-     * does not take stores nothing and reads the database.
+     * A revision that cannot be written fails the change: the change and its revision run in one transaction, both are
+     * rolled back - nothing is repaired later by a task, and no entry of before the change stays readable beside it.
      */
-    public function test_a_missing_token_is_created_and_one_not_taken_stores_nothing(): void {
-        pool_revision::cache()->purge();
+    public function test_a_revision_that_cannot_be_written_fails_the_change(): void {
+        $this->preventResetByRollback();
+        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
+        $before = data_revision::current(data_revision::ITEMPARAMS);
+        data_revision::$writer = fn(array $tokens) => 0;
+        try {
+            model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
+            $this->fail('The change was saved without its revision.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('datarevisionnotwritten', $e->errorcode);
+        }
+        data_revision::$writer = null;
+        $this->assertEqualsWithDelta(0.5, $this->committed_difficulty(), 1e-12, 'The change was rolled back.');
+        $this->assertSame($before, data_revision::current(data_revision::ITEMPARAMS));
+        $this->assertSame([], \core\task\manager::get_adhoc_tasks(\local_catquiz\task\pool_revision_rebump::class));
+        $this->next_request();
+        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
+    }
+
+    /**
+     * Without the row of the revisions (a site that has not run the upgrade step) nothing is stored: every read loads
+     * from the database. The next change writes the row; from then on the reads are cached.
+     */
+    public function test_without_a_row_of_revisions_nothing_is_cached(): void {
+        global $DB;
+        $DB->delete_records('local_catquiz_datarevision');
+        $this->next_request();
         $this->assertFalse(data_revision::current(data_revision::ITEMPARAMS));
         $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
-        $this->assertNotFalse(data_revision::current(data_revision::ITEMPARAMS), 'Created by the reader.');
-        $this->assertSame(1, data_revision::$stats['stored']);
-
-        pool_revision::cache()->purge();
-        data_revision::$writer = fn(array $tokens) => 0;
         $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
-        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
-        $this->assertSame(1, data_revision::$stats['stored'], 'Nothing stored under a token the store did not take.');
-        $this->assertSame(3, data_revision::$stats['load'], 'One load per read.');
+        $this->assertSame(0, data_revision::$stats['stored'], 'Nothing stored without a revision.');
         $this->assertSame(2, data_revision::$stats['unrevised']);
+        model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
+        $this->assertNotFalse(data_revision::current(data_revision::ITEMPARAMS), 'The change wrote the row.');
+        $this->next_request();
+        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12);
+        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12);
+        $this->assertSame(1, data_revision::$stats['stored']);
+        $this->assertSame(1, data_revision::$stats['reused'], 'The second read of the request: a copy of its base.');
+    }
+
+    /**
+     * P179: the reads of a request with the same key share one base, every caller gets its own copy - a caller that
+     * changes its list or a parameter of it changes neither the base nor what the next caller reads.
+     */
+    public function test_a_caller_changing_its_list_does_not_change_the_next_read(): void {
+        $first = model_item_param_list::get($this->contextid, null, [$this->scaleids[0]]);
+        $first[801]->set_difficulty(4.0);
+        unset($first[801]);
+        $this->assertCount(0, $first);
+        $second = model_item_param_list::get($this->contextid, null, [$this->scaleids[0]]);
+        $this->assertCount(1, $second);
+        $this->assertEqualsWithDelta(0.5, $second[801]->get_difficulty(), 1e-12);
+        $this->assertNotSame($first, $second);
+        $this->assertSame(1, data_revision::$stats['load']);
+        $this->assertSame(1, data_revision::$stats['reused']);
+    }
+
+    /**
+     * The read boundary: within a logical request the reads keep the committed state of its start (a change of another
+     * process is read by the next request); a long process without requests reads it again after BOUNDARYSECONDS.
+     */
+    public function test_the_read_boundary_is_a_request_and_at_most_its_seconds(): void {
+        global $DB;
+        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
+        // Another process: the change and its revision, committed (not through this process).
+        $DB->set_field('local_catquiz_itemparams', 'difficulty', 2.0, ['id' => $this->paramid]);
+        $DB->set_field('local_catquiz_datarevision', 'itemparams', 'otherprocess', []);
+        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12, 'The same request: the state of its start.');
+        $time = new \ReflectionProperty(data_revision::class, 'boundarytime');
+        $time->setValue(null, microtime(true) - data_revision::BOUNDARYSECONDS - 1);
+        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12, 'After BOUNDARYSECONDS: the committed change.');
+        $DB->set_field('local_catquiz_itemparams', 'difficulty', 3.0, ['id' => $this->paramid]);
+        $DB->set_field('local_catquiz_datarevision', 'itemparams', 'otherprocess2', []);
+        $this->next_request();
+        $this->assertEqualsWithDelta(3.0, $this->read_difficulty(), 1e-12, 'The next request: the committed change.');
     }
 
     /**
      * Scope: the entries of a context, a test, a set of scales are their own - the same question in another context
      * has its own parameter, another test its own scales and count. Each event changes at least its revisions; the
-     * settings of tests and the contexts only theirs. The events of items, parameters and scales also purge the cache
-     * of the revisions (as for the pools of #146): then every revision is new - entries loaded again, never kept.
+     * settings of tests and the contexts only theirs - exactly these, in the row of the revisions.
      */
     public function test_the_entries_keep_their_scope(): void {
         $other = (float) model_item_param_list::get($this->othercontextid, null, [$this->scaleids[0]])[801]->get_difficulty();
@@ -486,7 +509,7 @@ final class data_revision_test extends advanced_testcase {
         $this->assertSame(1, testenvironment::get_num_items_for_test($this->testid));
 
         $revisions = [data_revision::ITEMPARAMS, data_revision::TESTSCALES, data_revision::CATCONTEXTS];
-        $tokens = fn() => array_combine($revisions, array_map(fn($r) => data_revision::token($r), $revisions));
+        $tokens = fn() => array_combine($revisions, array_map(fn($r) => data_revision::current($r), $revisions));
         $expected = [
             'changesinitemparams' => [data_revision::ITEMPARAMS],
             'changesintestitems' => [data_revision::ITEMPARAMS, data_revision::TESTSCALES],
@@ -499,12 +522,7 @@ final class data_revision_test extends advanced_testcase {
             $before = $tokens();
             data_revision::purge_by_event($event);
             $after = $tokens();
-            $new = array_keys(array_diff_assoc($after, $before));
-            if (in_array($event, ['changesinitemparams', 'changesintestitems', 'changesincatscales'], true)) {
-                $this->assertSame($changed, array_values(array_intersect($changed, $new)), $event);
-            } else {
-                $this->assertSame($changed, $new, $event);
-            }
+            $this->assertSame($changed, array_keys(array_diff_assoc($after, $before)), $event);
         }
     }
 
@@ -515,9 +533,9 @@ final class data_revision_test extends advanced_testcase {
     public function test_the_writers_change_their_revisions(): void {
         $revisions = [data_revision::ITEMPARAMS, data_revision::TESTSCALES, data_revision::CATCONTEXTS];
         $changed = function (callable $writer) use ($revisions): array {
-            $before = array_map(fn($r) => data_revision::token($r), $revisions);
+            $before = array_map(fn($r) => data_revision::current($r), $revisions);
             $writer();
-            $after = array_map(fn($r) => data_revision::token($r), $revisions);
+            $after = array_map(fn($r) => data_revision::current($r), $revisions);
             return array_values(array_intersect_key($revisions, array_diff_assoc($after, $before)));
         };
         $this->assertSame([data_revision::ITEMPARAMS, data_revision::TESTSCALES], $changed(
@@ -538,5 +556,140 @@ final class data_revision_test extends advanced_testcase {
         $this->assertSame([data_revision::ITEMPARAMS, data_revision::TESTSCALES], $changed(
             fn() => (new \local_catquiz\catquiz())->create_items_in_new_context($this->othercontextid, $this->contextid)
         ), 'The items of a context copied into another.');
+    }
+
+    /**
+     * The committed difficulty of question 801 in the context, from the database.
+     *
+     * @return float
+     */
+    private function committed_difficulty(): float {
+        global $DB;
+        return (float) $DB->get_field('local_catquiz_itemparams', 'difficulty', ['id' => $this->paramid]);
+    }
+
+    /**
+     * C179a (re-audit 08.12.2026): a change during the load and a lost revision of the cache - a purge of the store of
+     * the revisions - in the same moment. The reader returns the committed state of after the change, not the load of
+     * before it. RED before: the load of before the change was returned (current() false after the load).
+     */
+    public function test_c179a_a_change_and_a_lost_revision_during_the_load_return_the_committed_state(): void {
+        $this->assertEqualsWithDelta(0.5, $this->read_difficulty(), 1e-12);
+        \cache_helper::purge_all();
+        $this->next_request();
+        data_revision::$afterload = function () {
+            data_revision::$afterload = null;
+            model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
+            pool_revision::cache()->purge();
+        };
+        $this->assertEqualsWithDelta(2.0, $this->read_difficulty(), 1e-12, 'The committed state of after the change.');
+        $this->assertEqualsWithDelta($this->committed_difficulty(), $this->read_difficulty(), 1e-12, 'And then from the cache.');
+    }
+
+    /**
+     * C179a (re-audit 08.12.2026): the data changes during every load. After the bounded retries the reader raises a
+     * technical error - it returns no load it cannot show to be consistent, and stores nothing. RED before: the load of
+     * before the last change was returned.
+     */
+    public function test_c179a_a_load_that_never_settles_is_a_technical_error(): void {
+        $n = 0;
+        data_revision::$afterload = function () use (&$n) {
+            $n++;
+            model_item_param::get($this->paramid)->set_difficulty((float) $n)->save();
+        };
+        try {
+            $value = $this->read_difficulty();
+            $this->fail("A value was returned ($value) while the committed one is " . $this->committed_difficulty() . '.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('datarevisionunstable', $e->errorcode);
+        }
+        data_revision::$afterload = null;
+        $this->assertEqualsWithDelta($this->committed_difficulty(), $this->read_difficulty(), 1e-12, 'Then the committed state.');
+    }
+
+    /**
+     * C179b (re-audit 08.12.2026): a writer changes a parameter in its transaction and reads it there - its own,
+     * uncommitted state. A reader in another process reads before the end of that transaction, the writer rolls back,
+     * the reader reads again; then the writer commits the same change and the reader reads once more. The reader sees
+     * the committed state each time: never the uncommitted or rolled back one. RED before: the writer published its
+     * uncommitted read in the shared cache under a revision that outlived the rollback.
+     */
+    public function test_c179b_an_uncommitted_read_of_the_writer_never_reaches_another_reader(): void {
+        $this->require_concurrent_processes();
+        $this->preventResetByRollback();
+        $answers = $this->at_the_same_time(2, function (int $i) {
+            global $DB;
+            if ($i === 0) {
+                $transaction = $DB->start_delegated_transaction();
+                model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
+                $own = $this->read_difficulty();
+                $this->signal('changed');
+                $this->wait_for('read');
+                try {
+                    $transaction->rollback(new \moodle_exception('rolled back'));
+                } catch (\moodle_exception $e) {
+                    $after = $this->read_difficulty();
+                    $this->signal('rolledback');
+                }
+                $this->wait_for('readagain');
+                $transaction = $DB->start_delegated_transaction();
+                model_item_param::get($this->paramid)->set_difficulty(3.0)->save();
+                $transaction->allow_commit();
+                $this->signal('committed');
+                return ['own' => $own, 'afterrollback' => $after];
+            }
+            $this->wait_for('changed');
+            $before = $this->read_difficulty();
+            $this->signal('read');
+            $this->wait_for('rolledback');
+            data_revision::begin_request();
+            $afterrollback = $this->read_difficulty();
+            $this->signal('readagain');
+            $this->wait_for('committed');
+            data_revision::begin_request();
+            return ['before' => $before, 'afterrollback' => $afterrollback, 'aftercommit' => $this->read_difficulty()];
+        });
+        $this->assertEqualsWithDelta(2.0, $answers[0]['ok']['own'], 1e-12, 'The writer reads its own change.');
+        $this->assertEqualsWithDelta(0.5, $answers[0]['ok']['afterrollback'], 1e-12, 'The writer after its rollback.');
+        $this->assertEqualsWithDelta(0.5, $answers[1]['ok']['before'], 1e-12, 'The reader before the end: committed.');
+        $this->assertEqualsWithDelta(0.5, $answers[1]['ok']['afterrollback'], 1e-12, 'After the rollback: committed.');
+        $this->assertEqualsWithDelta(3.0, $answers[1]['ok']['aftercommit'], 1e-12, 'After the commit: the change.');
+    }
+
+    /**
+     * C179c (re-audit 08.12.2026): the file store with asyncpurge. A change, a read that stores, a second change in the
+     * same second - its purge removes nothing - and the revision of that change cannot be written. No task runs before
+     * the reader. The reader reads what the database holds: never the entry of before the second change while the
+     * second change is committed. RED before: the old revision stayed valid until the task, and the old entry was read.
+     */
+    public function test_c179c_a_revision_that_cannot_be_written_leaves_no_old_entry_readable(): void {
+        $this->preventResetByRollback();
+        $this->use_async_file_store();
+        $seen = $this->within_one_second(function () {
+            model_item_param::get($this->paramid)->set_difficulty(1.0)->save();
+            $this->next_request();
+            $first = $this->read_difficulty();
+            $directory = $this->directory_of('catquiz_item_params');
+            data_revision::$writer = fn(array $tokens) => throw new \dml_write_exception('revision not written');
+            $error = '';
+            try {
+                model_item_param::get($this->paramid)->set_difficulty(2.0)->save();
+            } catch (\Throwable $e) {
+                $error = get_class($e);
+            }
+            data_revision::$writer = null;
+            $this->resetDebugging();
+            $this->next_request();
+            return ['first' => $first, 'error' => $error, 'read' => $this->read_difficulty(),
+                'same' => $directory === $this->directory_of('catquiz_item_params')];
+        });
+        $this->assertTrue($seen['same'], 'Both purges in the same directory of the store.');
+        $this->assertEqualsWithDelta(1.0, $seen['first'], 1e-12);
+        $this->assertEqualsWithDelta(
+            $this->committed_difficulty(),
+            $seen['read'],
+            1e-12,
+            'The reader reads the committed state (error of the writer: ' . ($seen['error'] ?: 'none') . ').'
+        );
     }
 }

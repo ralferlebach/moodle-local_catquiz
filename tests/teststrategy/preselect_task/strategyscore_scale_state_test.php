@@ -331,19 +331,17 @@ final class strategyscore_scale_state_test extends advanced_testcase {
     /**
      * The item parameters are read once per scale and step, not once per candidate and scale.
      *
-     * Counted at the cache: every model_item_param_list::get() is one get there. The previous code is run as well,
-     * so the test shows it can tell the two apart.
+     * Counted at data_revision: every model_item_param_list::get() is one read there - from the cache, from a base of
+     * the request (P179, #161 AK10) or loaded. Since P179 a get() is no longer one get of the cache. The previous code is
+     * run as well, so the test shows it can tell the two apart.
      *
      * @dataProvider strategies
      * @param string $strategy
      */
     public function test_item_parameters_are_read_once_per_scale(string $strategy): void {
-        global $CFG;
-        $CFG->perfdebug = 15;
-        \cache_factory::reset();
-
         $reads = function (bool $legacy) use ($strategy): int {
             \cache_helper::purge_all();
+            \local_catquiz\local\data_revision::begin_request();
             $before = self::cache_reads();
             $context = $this->context(7);
             self::task($strategy, $legacy)->run($context);
@@ -358,24 +356,14 @@ final class strategyscore_scale_state_test extends advanced_testcase {
     }
 
     /**
-     * Reads of the item parameter cache so far: one per get(), whichever store answered it.
+     * Reads of the item parameters so far, at data_revision: from the cache, from a base of the request, or loaded (a
+     * load repeated because the revision changed meanwhile is one read).
      *
      * @return int
      */
     private static function cache_reads(): int {
-        $stats = \cache_helper::get_stats();
-        $reads = 0;
-        foreach ($stats as $definition => $data) {
-            if ($definition !== 'local_catquiz/catquiz_item_params') {
-                continue;
-            }
-            foreach ($data['stores'] ?? [] as $name => $store) {
-                // A miss of the static acceleration is followed by a read of the store: counted there.
-                $reads += (int) ($store['hits'] ?? 0)
-                    + ($name === \core_cache\store::STATIC_ACCEL ? 0 : (int) ($store['misses'] ?? 0));
-            }
-        }
-        return $reads;
+        $stats = \local_catquiz\local\data_revision::$stats;
+        return $stats['hit'] + $stats['reused'] + $stats['load'] - $stats['changed'] + $stats['bypass'];
     }
 }
 

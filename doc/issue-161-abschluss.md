@@ -1,4 +1,4 @@
-# #161 – Abschlussvermerk: Ursachen der Laufzeit (DoD5, Stand 05.12.2026)
+# #161 – Abschlussvermerk: Ursachen der Laufzeit (DoD5, Stand 08.12.2026)
 
 Dieser Vermerk fasst die belegten Ursachen zusammen. Jede Ursache ist durch einen Eingriff mit Vorher/Nachher und einen
 Test belegt, nicht nur durch eine Korrelation der Zeiten. Offene Infrastruktur- und SLO-Fragen stehen am Ende, getrennt
@@ -14,6 +14,7 @@ von den Ursachen.
 | `check_item_params()` lud für jede Skala den ganzen Teilbaum, nur um zu prüfen, ob er leer ist. | `check_item_params_test` mit Gegenprobe | 48 ms warm, 145 ms kalt je Schritt bei 2.500 Items entfallen | 1.3: 2026120301, 1.2: 2026120300 |
 | Feedback: Der Sitzungs-Cache-Eintrag enthielt eine serialisierte Kopie des Progress, +2,6 KB und +1 Objekt je Antwort. | Unterspans je Generator. Die Generatoren sind längenunabhängig; `feedback_snapshot_retention_test` ist ohne die Korrektur rot. | `update_attemptfeedback` bei 451–625 Antworten 179,6 → 28,9 ms; Steigung 325 → 46 ms je 1.000 | #168 AK08, 2026120500 |
 | Progress: Persistenz mit Kopf fester Größe und Ereignissen statt des wachsenden JSON | #177 AK1/AK2: logische Bytes linear, R² ≥ 0,999 | O(1) je Antwort | `doc/issue-177-datenmodell.md` |
+| Item-Parameterlisten: Derselbe Schlüssel wurde je Request 3- bis 5-mal aus dem Cache gelesen und deserialisiert (R4: Median 71–80 Lesungen, 25 Schlüssel, 3,5–3,9 MB). | P179 A/B auf der Golden-Fixture, je 3×302 Requests, 5.1 PG und 4.5 MariaDB; alle Goldens unverändert; Zahn `test_a_caller_changing_its_list_does_not_change_the_next_read` | Cache-Lesungen −69 %, Bytes −61 %, Wandzeit −13 % / −24 %, PHP-Peak im Median −16 %, Max +2 MB, Abfragen +1 | P179, `doc/issue-179-cache-wettlauf.md` §6.1d; 1.3: 2026120802, 1.2: 2026120801 |
 
 ## 2. Belegte Nicht-Ursachen und getrennte Themen
 
@@ -137,3 +138,52 @@ vorhandenen Quellen sind zusammengeführt; neu gemessen wird nur, wo danach eine
   - Testseitige Reads in R7 sind enthalten und als Obergrenze zu lesen.
 - **Keine neue Zelle:** Eine entscheidungsrelevante Lücke bleibt nicht. Deshalb gibt es keine neue Phasen- oder
   Längenzelle, und R6 entfällt (§4).
+
+## 8. Abschluss AK5, AK10 und DoD4, DoD6, DoD7 (Abschlussauftrag 08.12.2026)
+
+**AK10 – Speicher, Objekte, Cache und redundante Arbeit:**
+
+- Erhoben sind getrennt: PHP used/allocated/peak, Objektzahl, Lebensdauer, Cache-Bytes und RSS-Zuwachs, für 25 bis
+  10.000 Antworten in beiden Zellen (R4, `doc/issue-177-r3-r4-profil.md`).
+- Der einzige belegte redundante Pfad sind die wiederholten Lesungen der Item-Parameterlisten. P179 beseitigt sie
+  (§1, `issue-179-cache-wettlauf.md` §6.1d).
+- Moodle-APIs, Besitz- und Sperrverträge bleiben unverletzt:
+  - Jeder Aufrufer bekommt seine eigene tiefe Kopie.
+  - Kein geteiltes veränderliches Modellobjekt.
+  - Keine unbegrenzte prozessglobale Map; höchstens 64 Basen, an die Lesegrenze gebunden.
+  - Kein Core-Patch.
+- Eine weitere redundante Kopie im Progress ist nicht belegt; die Fragen sind geteilt referenziert (R4).
+
+**AK5 – technische Abnahme, B1 unverändert:**
+
+- Die Ursachen der Regression sind im Code belegt und behoben (§1), jetzt einschließlich P179.
+- `next_item` hat keinen längenabhängigen Abfragezuwachs (§7).
+- AK7 trennt Warteschlange und `next_item` (§2).
+- Die Timeline-Messgrenze ist behoben (§5). Die Herkunft der sechs CLARA-Ausreißer (79–466 s) ist damit **nicht**
+  nachgewiesen: Sie bleiben ungeklärt und in den SLO-Statistiken.
+- Ein weiterer vermeidbarer Engpass ist nicht belegt.
+- Das hardwareabhängige SLO (p95 ≤ 500 ms, p99 ≤ 1.000 ms bei 12 Workern) bleibt **nicht nachgewiesen** und offenes
+  Betriebsziel (§4, B1). Die technische Abnahme ersetzt keinen SLO-Nachweis.
+
+**DoD4 – isolierter CLARA-naher Nachweis:**
+
+- Zugeordnet sind die Entwicklungsbelege auf 4.5/MariaDB: k6 mit 45 Läufen, R3/R4, R7 sowie P179 auf 4.5 MariaDB.
+- Historische CAT-Ergebnisse bleiben unverändert: Golden-Versuch, Schätzer-Goldens und der polytome Golden sind
+  vorher wie nachher grün.
+- Ein Live-Deployment ist keine Abschlussbedingung.
+- Die SLO-Bedingung bleibt unter B1 offen.
+
+**DoD6 – A/B-Matrix:**
+
+- Die Matrix besteht aus dem Bestand (Abfrage-, Schreib-, Zeit- und Speicherbudgets 25 … 10.000, R3/R4, Matrix 6.1)
+  und P179.
+- P179 ist die letzte entscheidungsrelevante A/B-Probe: 4.5 MariaDB und 5.1 PG, Rohdaten `n1208b/p179/`.
+- Die SLO-Zellen bleiben unter B1 abbestellt; der Entfall ist kein PASS.
+
+**DoD7 – Goldens und Kern-Diff:**
+
+- Aufrufsequenz, Inputs und Outputs der Schätzung sind als Goldens festgehalten: FASTEST-Versuch mit Pilot,
+  wiederholtem Slot und Eviction; Schätzer-Aufrufe aller Strategien; polytomer Versuch (R2).
+- Der numerische Kern ist unverändert; die Goldens sind auf beiden Linien unverändert grün, auch über P179 hinweg.
+- Die Pflicht-CI auf dem gepushten Stand belegt die Ausführung (Läufe im Abschlussbericht).
+- Weiterhin nicht abgedeckt, benannt: die Kreuzmatrix polytom × Strategie × Pilot.

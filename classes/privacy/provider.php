@@ -469,18 +469,21 @@ class provider implements
      * @param context $context
      */
     public static function delete_data_for_all_users_in_context(context $context) {
-        global $DB;
-        if ($context instanceof context_module) {
-            self::delete_attempts(self::attempts_in_context($context));
-            self::delete_traces(self::traces_in_context($context));
-        } else if ($context instanceof context_user) {
-            self::delete_user_context_data((int) $context->instanceid);
-        } else if ($context instanceof context_system) {
-            $DB->set_field_select('local_catquiz_catcontext', 'usermodified', 0, 'usermodified > 0');
-            $DB->set_field_select('local_catquiz_subscriptions', 'usermodified', 0, 'usermodified > 0');
-            $DB->set_field_select('local_catquiz_sync_event', 'userid', 0, 'userid > 0');
-        }
-        self::purge_caches();
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($context) {
+            global $DB;
+            if ($context instanceof context_module) {
+                self::delete_attempts(self::attempts_in_context($context));
+                self::delete_traces(self::traces_in_context($context));
+            } else if ($context instanceof context_user) {
+                self::delete_user_context_data((int) $context->instanceid);
+            } else if ($context instanceof context_system) {
+                $DB->set_field_select('local_catquiz_catcontext', 'usermodified', 0, 'usermodified > 0');
+                $DB->set_field_select('local_catquiz_subscriptions', 'usermodified', 0, 'usermodified > 0');
+                $DB->set_field_select('local_catquiz_sync_event', 'userid', 0, 'userid > 0');
+            }
+            self::purge_caches();
+        });
     }
 
     /**
@@ -489,11 +492,14 @@ class provider implements
      * @param approved_contextlist $contextlist
      */
     public static function delete_data_for_user(approved_contextlist $contextlist) {
-        $userid = (int) $contextlist->get_user()->id;
-        foreach ($contextlist->get_contexts() as $context) {
-            self::delete_for_users_in($context, [$userid]);
-        }
-        self::purge_caches();
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($contextlist) {
+            $userid = (int) $contextlist->get_user()->id;
+            foreach ($contextlist->get_contexts() as $context) {
+                self::delete_for_users_in($context, [$userid]);
+            }
+            self::purge_caches();
+        });
     }
 
     /**
@@ -502,8 +508,11 @@ class provider implements
      * @param approved_userlist $userlist
      */
     public static function delete_data_for_users(approved_userlist $userlist) {
-        self::delete_for_users_in($userlist->get_context(), array_map('intval', $userlist->get_userids()));
-        self::purge_caches();
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        \local_catquiz\local\data_revision::atomic(function () use ($userlist) {
+            self::delete_for_users_in($userlist->get_context(), array_map('intval', $userlist->get_userids()));
+            self::purge_caches();
+        });
     }
 
     /**

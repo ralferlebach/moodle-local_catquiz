@@ -1132,6 +1132,9 @@ class catquiz_handler {
      * @return array
      */
     public static function fetch_question_id(int $cmid, string $component, stdClass $attemptdata): array {
+        // Issue #179 AK1: an engine step is a logical request - it reads the committed revisions once (a CLI or Lab
+        // worker plays many steps in one process).
+        \local_catquiz\local\data_revision::begin_request();
         // Issue #136: the trace of this request belongs to this attempt; first item or a following one.
         // Only an attempt that has an id can own a trace; a caller may hand over less (the adapter's
         // tests pass a bare attempt object), and reading the missing id raised a warning.

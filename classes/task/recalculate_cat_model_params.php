@@ -53,6 +53,8 @@ class recalculate_cat_model_params extends \core\task\scheduled_task {
      * @return void
      */
     public function execute() {
+        // Issue #179 AK1: a task is a logical request of its own - it reads the committed revisions of its start.
+        \local_catquiz\local\data_revision::begin_request();
         $mainscales = catquiz::get_all_scales_for_active_contexts();
         $service = new calculation_service();
         foreach ($mainscales as $scale) {

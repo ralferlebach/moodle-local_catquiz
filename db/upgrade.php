@@ -1647,6 +1647,24 @@ ENDSQL;
         upgrade_plugin_savepoint(true, 2026112700, 'local', 'catquiz');
     }
 
+    if ($oldversion < 2026120801) {
+        /* Issue #179 AK1 (option C, re-audit 08.12.2026): the revisions of the cached data an attempt computes with are
+           committed with the data (local_catquiz_datarevision, one row), no longer kept in the cache. Line 1.3 has the
+           same table in its step 2026120802: the step checks first. */
+        $table = new xmldb_table('local_catquiz_datarevision');
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+            $table->add_field('itemparams', XMLDB_TYPE_CHAR, '16', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('testscales', XMLDB_TYPE_CHAR, '16', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('catcontexts', XMLDB_TYPE_CHAR, '16', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $dbman->create_table($table);
+        }
+        \local_catquiz\local\data_revision::ensure_row();
+        upgrade_plugin_savepoint(true, 2026120801, 'local', 'catquiz');
+    }
+
     return true;
 }
 

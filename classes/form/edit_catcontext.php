@@ -99,27 +99,30 @@ class edit_catcontext extends dynamic_form {
      * @return object
      */
     public function process_dynamic_submission(): object {
-        $data = $this->get_data();
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () {
+            $data = $this->get_data();
 
-        if (isset($data->id)) {
-            $data->descriptionformat = $data->description['format'];
-            $data->description = $data->description['text'];
-            $data->json = json_encode(
-                [
-                    'max_iterations' => $data->max_iterations,
-                    'default' => $data->default ? true : false,
-                    'strategy' => ['model_override' => $data->model_override],
-                ]
-            );
+            if (isset($data->id)) {
+                $data->descriptionformat = $data->description['format'];
+                $data->description = $data->description['text'];
+                $data->json = json_encode(
+                    [
+                        'max_iterations' => $data->max_iterations,
+                        'default' => $data->default ? true : false,
+                        'strategy' => ['model_override' => $data->model_override],
+                    ]
+                );
 
-            $catcontext = new catcontext($data);
+                $catcontext = new catcontext($data);
 
-            $catcontext->save_or_update();
-        }
+                $catcontext->save_or_update();
+            }
 
-        \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
+            \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
 
-        return $data;
+            return $data;
+        });
     }
 
     /**

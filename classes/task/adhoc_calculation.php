@@ -37,6 +37,8 @@ class adhoc_calculation extends \core\task\adhoc_task {
      * @return void
      */
     public function execute() {
+        // Issue #179 AK1: a task is a logical request of its own - it reads the committed revisions of its start.
+        \local_catquiz\local\data_revision::begin_request();
         $data = (array) $this->get_custom_data();
         $request = calculation_request::from_array($data);
         $service = new calculation_service();

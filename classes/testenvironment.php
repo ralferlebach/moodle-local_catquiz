@@ -218,41 +218,44 @@ class testenvironment {
      * @return int
      */
     public function save_or_update($templatename = '') {
-        global $DB;
+        // Issue #179 AK1 (C179c): the change and its revisions in one transaction - committed together or not at all.
+        return \local_catquiz\local\data_revision::atomic(function () use ($templatename) {
+            global $DB;
 
-        // Every save path refuses what no attempt could meet, whatever the pool (issue #60).
-        self::assert_consistent($this->json ?? '');
+            // Every save path refuses what no attempt could meet, whatever the pool (issue #60).
+            self::assert_consistent($this->json ?? '');
 
-        // If we find the exact record, it might still be the case that we want to save a copy of a template.
-        if ($record = $this->get_record($this->id, $this->componentid, $this->component)) {
-            if (empty($templatename) || ($record->name == $templatename)) {
-                $this->update_object($record);
-                $DB->update_record('local_catquiz_tests', $record);
-                \local_catquiz\local\data_revision::purge_by_event('changesinquizsettings');
+            // If we find the exact record, it might still be the case that we want to save a copy of a template.
+            if ($record = $this->get_record($this->id, $this->componentid, $this->component)) {
+                if (empty($templatename) || ($record->name == $templatename)) {
+                    $this->update_object($record);
+                    $DB->update_record('local_catquiz_tests', $record);
+                    \local_catquiz\local\data_revision::purge_by_event('changesinquizsettings');
 
-                return $this->id;
+                    return $this->id;
+                }
+                // If the name of the record is different, we want to insert a new record.
+                unset($record->id);
+            } else {
+                // Create a new entry in DB.
+                $record = new stdClass();
             }
-            // If the name of the record is different, we want to insert a new record.
-            unset($record->id);
-        } else {
-            // Create a new entry in DB.
-            $record = new stdClass();
-        }
 
-        $this->update_object($record);
+            $this->update_object($record);
 
-        // In case of a templatename, we pass this on.
-        if (!empty($templatename)) {
-            $record->name = $templatename;
-        }
+            // In case of a templatename, we pass this on.
+            if (!empty($templatename)) {
+                $record->name = $templatename;
+            }
 
-        if ($id = $DB->insert_record('local_catquiz_tests', $record)) {
-            $this->id = $id;
-        } else {
-            throw new moodle_exception('updatetestfailed', 'local_catquiz');
-        }
+            if ($id = $DB->insert_record('local_catquiz_tests', $record)) {
+                $this->id = $id;
+            } else {
+                throw new moodle_exception('updatetestfailed', 'local_catquiz');
+            }
 
-        return $this->id;
+            return $this->id;
+        });
     }
 
     /**
