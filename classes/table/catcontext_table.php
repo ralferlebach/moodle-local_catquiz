@@ -28,7 +28,6 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 
-use cache_helper;
 use Exception;
 use local_catquiz\catcontext;
 use local_catquiz\testenvironment;
@@ -195,7 +194,7 @@ class catcontext_table extends wunderbyte_table {
             catcontext::delete($id);
             $message = get_string('success');
             $success = true;
-            cache_helper::purge_by_event('changesincatcontexts');
+            \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
         } catch (Exception $e) {
             $message = $e->getMessage();
             $success = false;

@@ -95,7 +95,7 @@ Stand 02.12.2026: 98 Stellen (1.3), 97 (1.2, ohne `is_ready_for_attempt()`); dav
 | Stelle | Befund | Fix | Test |
 |---|---|---|---|
 | `catquiz_handler::is_ready_for_attempt()` (nur 1.3) | Bereitschaft der Aktivität ohne Kontextfilter. Ein Item der Skala in einem anderen Kontext machte den Test „bereit“, obwohl der Versuch im Kontext der Skala keine Frage fand. | Items im Kontext der Skala (`catscale::get_context_id()`), wie beim Start in `fetch_question_id()` | `catquiz_ready_for_attempt_test::test_an_item_in_another_context_is_not_enough` |
-| `testenvironment::get_num_items_for_test()` | Die Itemzahl der Testumgebungen zählte die Items aller Kontexte der aktiven Skalen. | Kontext der Wurzelskala; Cache-Schlüssel mit Kontext | `testenvironment_num_items_test` |
+| `testenvironment::get_num_items_for_test()` | Die Itemzahl der Testumgebungen zählte die Items aller Kontexte der aktiven Skalen. | Kontext der Wurzelskala; Cache-Schlüssel mit Kontext (seit 2026120801 bzw. 2026120800: Schlüssel je Test unter der Revision `dts`, Kontext beim Laden aus der Datenbank, #179 AK1; die Abfrage steht in `load_num_items_for_test()`) | `testenvironment_num_items_test` |
 | `catquiz::get_sql_for_new_responses()` | `COUNT(*)` über den Join mit den Items zählte einen Antwortschritt je Item seiner Frage. Doppelt zählten eine Frage in zwei Geschwisterskalen und ein Item derselben Skala in einem kopierten Kontext. Die Neuberechnung (`catmodel_info::needs_update()`) startete dadurch zu früh. | `COUNT(DISTINCT qas.id)` | `resultset_keying_test::test_new_responses_count_each_step_once` |
 
 Zahntests: je Fix einer, dazu einer für die Manifestprüfung (neue Stelle ohne Einordnung). Alle rot (Nachweise).

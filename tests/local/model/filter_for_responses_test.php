@@ -108,7 +108,11 @@ final class filter_for_responses_test extends \advanced_testcase {
         $ids = range(500001, 500050);
         $scales = [71, 72];
         $cache = \cache::make('local_catquiz', 'catquiz_item_params');
-        $cache->set(sprintf('itemparams_%s_%s_%s', 33, '', hash('crc32', implode('_', $scales))), self::items($ids));
+        // Issue #179 AK1: the entry as the cache holds it - under the revision of the item parameters of now.
+        $cache->set(sprintf('itemparams_%s_%s_%s', 33, '', hash('crc32', implode('_', $scales))), [
+            'revision' => \local_catquiz\local\data_revision::token(\local_catquiz\local\data_revision::ITEMPARAMS),
+            'data' => self::items($ids),
+        ]);
 
         $first = model_item_param_list::get(33, null, $scales)->filter_for_responses(
             model_responses::create_from_array([1 => ['component' => [500001 => ['fraction' => 1.0]]]])

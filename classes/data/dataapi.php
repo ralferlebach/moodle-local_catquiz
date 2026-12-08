@@ -25,7 +25,6 @@
 namespace local_catquiz\data;
 
 use cache;
-use cache_helper;
 use coding_exception;
 use context_system;
 use core_text;
@@ -37,6 +36,7 @@ use local_catquiz\catquiz;
 use local_catquiz\catscale;
 use local_catquiz\event\catscale_created;
 use local_catquiz\event\catscale_updated;
+use local_catquiz\local\data_revision;
 use moodle_exception;
 use stdClass;
 
@@ -85,25 +85,16 @@ class dataapi {
      *
      */
     public static function get_all_catcontexts(): array {
-        global $DB;
+        // Issue #179 AK1: under the revision of the contexts - an entry loaded before a change is never read after it.
         $cache = cache::make('local_catquiz', 'catcontexts');
-        $allcatcontexts = $cache->get('allcatcontexts');
-        if ($allcatcontexts) {
-            return $allcatcontexts;
-        } else {
+        return data_revision::read($cache, 'allcatcontexts', data_revision::CATCONTEXTS, function (): array {
+            global $DB;
             $allcatcontexts = [];
-        }
-
-        $records = $DB->get_records('local_catquiz_catcontext');
-        if (!empty($records)) {
-            foreach ($records as $record) {
+            foreach ($DB->get_records('local_catquiz_catcontext') as $record) {
                 $allcatcontexts[$record->id] = new catcontext($record);
             }
-        } else {
-            $allcatcontexts = [];
-        }
-        $cache->set('allcatcontexts', $allcatcontexts);
-        return $allcatcontexts;
+            return $allcatcontexts;
+        });
     }
 
     /**
@@ -468,8 +459,8 @@ class dataapi {
      */
     public static function invalidate_catscale_caches(?int $catscaleid = null): void {
         if (!$catscaleid) {
-            cache_helper::purge_by_event('changesincatscales');
-            cache_helper::purge_by_event('changesintestitems');
+            \local_catquiz\local\data_revision::purge_by_event('changesincatscales');
+            \local_catquiz\local\data_revision::purge_by_event('changesintestitems');
             return;
         }
         \local_catquiz\local\pool_revision::purge_others('changesincatscales');

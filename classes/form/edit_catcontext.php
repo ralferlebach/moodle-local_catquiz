@@ -22,7 +22,6 @@ global $CFG;
 require_once("$CFG->libdir/formslib.php");
 require_once($CFG->dirroot . "/local/catquiz/lib.php");
 
-use cache_helper;
 use context;
 use context_system;
 use core_form\dynamic_form;
@@ -118,7 +117,7 @@ class edit_catcontext extends dynamic_form {
             $catcontext->save_or_update();
         }
 
-        cache_helper::purge_by_event('changesincatcontexts');
+        \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
 
         return $data;
     }

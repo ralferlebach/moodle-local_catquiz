@@ -25,7 +25,6 @@
 
 namespace local_catquiz;
 
-use cache_helper;
 use dml_exception;
 use local_catquiz\event\context_created;
 use local_catquiz\event\context_updated;
@@ -266,7 +265,7 @@ class catcontext {
                 ]);
             $event->trigger();
         }
-        cache_helper::purge_by_event('changesincatcontexts');
+        \local_catquiz\local\data_revision::purge_by_event('changesincatcontexts');
     }
 
     /**

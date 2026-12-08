@@ -578,6 +578,6 @@ class provider implements
      */
     private static function purge_caches(): void {
         cache_helper::purge_by_event('changesinquizattempts');
-        cache_helper::purge_by_event('changesintestitems');
+        \local_catquiz\local\data_revision::purge_by_event('changesintestitems');
     }
 }

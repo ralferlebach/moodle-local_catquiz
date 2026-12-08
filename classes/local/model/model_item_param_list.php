@@ -46,6 +46,7 @@ use stdClass;
 use Traversable;
 use UnexpectedValueException;
 use local_catquiz\local\itemparam_validity;
+use local_catquiz\local\data_revision;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -114,15 +115,13 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
         $cache = cache::make('local_catquiz', 'catquiz_item_params');
         $selectedscaleshash = hash('crc32', implode('_', $catscaleids));
         $cachekey = sprintf('itemparams_%s_%s_%s', $contextid, $modelname, $selectedscaleshash);
-        if ($itemparamlist = $cache->get($cachekey)) {
-            return $itemparamlist;
-        }
-
-        if (!$itemparamlist = self::load_from_db($contextid, $modelname, $catscaleids)) {
-            return new model_item_param_list();
-        }
-        $cache->set($cachekey, $itemparamlist);
-        return $itemparamlist;
+        // Issue #179 AK1: under the revision of the item parameters - never the parameters of before a change.
+        return data_revision::read(
+            $cache,
+            $cachekey,
+            data_revision::ITEMPARAMS,
+            fn() => self::load_from_db($contextid, $modelname, $catscaleids) ?: new model_item_param_list()
+        );
     }
 
     /**
@@ -141,15 +140,13 @@ class model_item_param_list implements ArrayAccess, Countable, IteratorAggregate
         // Try to get the item params from the cache.
         $cache = cache::make('local_catquiz', 'catquiz_item_params');
         $cachekey = sprintf('params_%d_%d_%d', $contextid, $questionid, (int) $itemid);
-        if ($itemparamlist = $cache->get($cachekey)) {
-            return $itemparamlist;
-        }
-
-        if (!$itemparamlist = self::load_from_db_by_questionid($contextid, $questionid, $itemid)) {
-            return new model_item_param_list();
-        }
-        $cache->set($cachekey, $itemparamlist);
-        return $itemparamlist;
+        // Issue #179 AK1: under the revision of the item parameters.
+        return data_revision::read(
+            $cache,
+            $cachekey,
+            data_revision::ITEMPARAMS,
+            fn() => self::load_from_db_by_questionid($contextid, $questionid, $itemid) ?: new model_item_param_list()
+        );
     }
 
     /**

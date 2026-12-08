@@ -389,6 +389,7 @@ $string['errorupperlimitvalue'] = 'Upper limit value has to be larger than lower
 $string['estimatedbecause:allanswerscorrect'] = 'Congratulations! You answered all question correctly! Unfortunately, your results could therefore not be calculated reliably and were estimated.';
 $string['estimatedbecause:allanswersincorrect'] = 'Your results could not be calculated reliably and were estimated, because you answered all questions incorrectly.';
 $string['estimatedbecause:default'] = 'Your results could not be calculated reliably and were estimated.';
+$string['eventdatarevisionscommitted'] = 'Cached test data changed in a transaction';
 $string['eventitemparamintegrityfailed'] = 'Items with unresolvable active parameters left out of the item pool';
 $string['eventname'] = 'Event name';
 $string['eventnumericfallbackapplied'] = 'Numeric fallback applied';

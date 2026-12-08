@@ -1,5 +1,39 @@
 # Changelog – local_catquiz
 
+## 1.3.2 (2026120801, 08.12.2026; Nacharbeitsauftrag vom 07.12.2026, 19:30)
+
+- **#179 AK1, Option C (Betreiberentscheidung vom 07.12.2026, 21:20):** Die wissenschaftlich relevanten Caches werden
+  unter einer Revision gelesen: `catquiz_item_params`, `cattest_active_scales`, `catscales_num_items` und `catcontexts`.
+  Neue Klasse `local\data_revision`.
+  - Jeder Eintrag trägt das Token, unter dem er geladen wurde. Der Lader vergleicht das Token vor und nach dem Laden.
+  - Writer setzen nach jeder Änderung neue Token. In einer Transaktion setzen sie sie zusätzlich nach dem Commit, über
+    das Ereignis `data_revisions_committed` mit einem nicht-internen Observer.
+  - Behoben sind zwei Fälle, in denen ein veralteter Wert gelesen wurde:
+    - Datei-Store mit `asyncpurge`, zwei Änderungen in derselben Sekunde. Das gilt für 4.5 **und** 5.x; §6.1a ist
+      korrigiert.
+    - Ein Laden vor dem Commit, das nach dem Purge gespeichert wird.
+  - `get_num_items_for_test()` bestimmt den Kontext beim Laden aus der Datenbank.
+  - Während der Installation der Site werden keine Revisionen gesetzt. Es ist noch nichts zwischengespeichert, und die
+    Caches sind dann deaktiviert. Ohne diese Ausnahme reihte die Installation eine Nachschreib-Aufgabe ein, und PHPUnit
+    führt sie dort mit deaktivierten Caches aus. Gefunden bei der Neuinitialisierung nach dem Versionssprung.
+  - Bestehende Tests angepasst: `filter_for_responses_test` legt den Cache-Eintrag im Format mit Revision an. Die
+    Aufrufstellen-Fixture von #157 nennt die Abfrage jetzt in `load_num_items_for_test()`.
+    (`doc/issue-157-aufrufstellen.md`)
+  - Tests: `data_revision_test` (RED auf dem alten Code, Zahn für das Nachschreiben nach dem Commit), auch in der
+    Redis-Zelle.
+  - Doku: `doc/issue-179-cache-wettlauf.md` §6.1b.
+- **U1, Upgrade-CI:** Der Selbsttest der Linienordnung setzt `AWAIT_PINNED` je Fall selbst. Bisher erbte er
+  `AWAIT_PINNED=1` aus dem Workflow, und sein Wartefall scheiterte (Läufe 47890553846 und 47890172517).
+  - Neue Fälle mit realen Versionen, positiv und negativ.
+  - Der Workflow gibt `AWAIT_PINNED=1` nur noch der echten Prüfung.
+- **R2:** Versuchs-Golden mit polytomen Items (`test_the_trace_of_a_polytomous_attempt`, GRM- und PCM-Familie, Kategorien
+  0/0,5/1), gegen `0931c96` byte-identisch aufgezeichnet.
+- **R3/R4:** `long_history_reader_test` liest eine lange Historie mit jedem Leser (Progress kalt und warm, Export,
+  Retention, historischer Progress) gegen das Geschriebene. In der CI läuft er mit 250 Antworten, einmalig lief er mit
+  bis zu 10.000. Profil in `doc/issue-177-r3-r4-profil.md`.
+- **B1:** Das SLO ist als offenes Betriebsziel dokumentiert (`doc/issue-161-abschluss.md` §4); die Phasen-Zuordnung
+  steht in §7.
+
 ## 1.3.2 (2026120701, 07.12.2026; Nacharbeitsauftrag vom 05.12.2026)
 
 - **#177 AK3/DoD2, Entscheidung 8 (P0):** Eine spätere Antwort, die der Host auf eine schon beantwortete Frage statt

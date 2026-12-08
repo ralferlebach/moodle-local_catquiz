@@ -269,6 +269,8 @@ final class pool_revision {
             }
             \cache_helper::purge_by_definition($definition['component'], $definition['area']);
         }
+        // Issue #179 AK1: the revisions of the cached data of the event - the purge alone may not remove an entry.
+        data_revision::changed_by_event($event);
     }
 
     /**
