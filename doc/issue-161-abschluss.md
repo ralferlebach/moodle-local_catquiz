@@ -35,10 +35,18 @@ nicht beauftragt; Betreiberentscheidung vom 30.11.
 
 ## 4. Offen beim Betreiber
 
-- **B1, SLO:** 12 VUs, warm p95 2.068 ± 42 ms und p99 2.352 ± 79 ms auf 2 vCPU mit 4.5/MariaDB. Das Ziel ist p95 ≤ 500
-  und p99 ≤ 1.000 ms bis 150 Antworten. Es ist auf dieser Hardware nicht erreicht. AK7 trennt Warteschlange und
-  `next_item`; Wand − CPU − SQL umfasst Scheduling, Locks und I/O, eine exakte CPU-Kausalzerlegung ist das nicht.
-  Die CLARA-Betriebsdaten vom 05.12. sind als Teilnachweis angerechnet (§6), das SLO ist **nicht nachgewiesen**.
+- **B1, SLO – Betreiberentscheidung vom 07.12.2026, 21:20:** Der technische Abschluss ist vom hardwareabhängigen SLO
+  entkoppelt, sofern kein weiterer vermeidbarer Engpass belegt ist. Das ursprüngliche SLO bleibt unverändert als
+  **offenes Betriebsziel**: `next_item` p95 ≤ 500 ms und p99 ≤ 1.000 ms bei 12 effektiv aktiven Workern bis 150 Fragen.
+  - **Stand:** 12 VUs auf 2 vCPU mit 4.5/MariaDB, warm p95 2.068 ± 42 ms und p99 2.352 ± 79 ms; auf dieser Hardware
+    nicht erreicht. AK7 trennt Warteschlange und `next_item`. Wand − CPU − SQL umfasst Scheduling, Locks und I/O; eine
+    exakte CPU-Kausalzerlegung ist das nicht.
+  - Die CLARA-Betriebsdaten vom 05.12. sind als Teilnachweis angerechnet (§6). Das SLO ist **nicht nachgewiesen**, und
+    durch die Entscheidung wird kein Häkchen gesetzt.
+  - R8 ist abbestellt. R6 läuft nur bei einer konkreten technischen Vergleichslücke. Diese Runde hat keine gefunden
+    (§7), also entfällt R6 begründet und zählt nicht als PASS.
+  - Für AK5, DoD4 und DoD6 entfällt allein die SLO-Nachweisbedingung. Technisch bleibt: kein belegter vermeidbarer
+    Engpass (§1–3, §7) und korrekte Versuche.
 - **B3 und B4:** Metrikgleichwertigkeit und die historischen Restzellen (siehe Abschlussbericht vom 05.12.2026).
 
 ## 5. Messgrenze der Timeline (§4b, 07.12.2026)
@@ -99,3 +107,33 @@ Betreiberentscheidung (B1).
   - Kalt, im ersten Request: `check_item_params` 52 ms mit 21 Abfragen.
 - Eine nachweislich redundante Datenbeschaffung oder Hydrierung ist in beiden Pfaden nicht zu erkennen. Ohne neuen
   Befund gibt es keinen Umbau. Die CLARA-Werte lassen sich ohne versionsreine Daten nicht weiter zuordnen.
+
+## 7. AK09 und Host #29 AK01 – Zuordnung der Phasen (R4, 08.12.2026)
+
+Gefordert ist die Zuordnung des historischen längenabhängigen SQL-Zuwachses (+1,009 Abfragen je Fragenposition,
+CLARA, alter Stand). Er soll nach Phase getrennt werden (GET, POST, Render, Finish) sowie nach Host/QUBA und Engine. Die
+vorhandenen Quellen sind zusammengeführt; neu gemessen wird nur, wo danach eine entscheidungsrelevante Lücke bleibt.
+
+| Phase | Codepfad | Abfragen je Schritt, abhängig von der Länge? | Quelle |
+|---|---|---|---|
+| POST, Antwort (Host) | `cat_session::process_response`: QUBA `process_action`, Speichern nur des offenen Slots (seit 2026120101) | v-3.0 19, Legacy 23 Anweisungen; konstant 1–10.000 Slots | Host #29 Slot-Profil (`slot_scaling_test`), 04.12. |
+| GET, nächste Frage (Host) | `cat_session` → Engine `catquiz_handler::fetch_question_id` | Host v-3.0 15, Legacy 27; konstant | dasselbe |
+| Engine, Schritt | Progress laden, Auswahl, Schätzung, Speichern (Kopf + Ereignisse) | warm 46 Abfragen / 8 DML, konstant 25–2.500 Antworten; Golden-Versuch 46 (5.1 PG) | Matrix 6.1 C1; `c179-kosten.txt` (08.12.) |
+| Render (Host/Kern) | Laden der Usage und Rendern der Frage | Zeilen wachsen nur im `FETCH` der Usage im Kern (≈ 4 je Slot), DB-Zeit 120 ms bei 10.000 Slots | Host #29, `pg_stat_statements` je Fingerprint, 04.12. |
+| Finish (Host + Engine) | `adaptivequiz_complete_attempt_record` → Finalisierung | einmal je Versuch: 99 Engine-Aufrufe, 76 Host/Note/Abschluss (4.5 MariaDB, 11 Requests) | R7 `r7-45mariadb/` (akzeptiert) |
+| Leser einer langen Historie | Progress kalt laden, Export, historischer Progress | konstant in der Abfragezahl; Zeilen und Bytes linear in N (Schritte) | R3/R4-Profil, `doc/issue-177-r3-r4-profil.md` |
+
+**Ergebnis:**
+
+- **Kein Zuwachs auf dem heutigen Stand:** Weder Host noch Engine zeigen einen längenabhängigen Zuwachs der
+  Abfragezahl. Der historische Befund (+1,009 je Position) gehört zu den behobenen Ursachen in §1: das QUBA-Write-N+1
+  des Hosts und der Kopie-Pfad von Feedback und Progress.
+- **Länge wirkt nur noch hier:** in den gelesenen Zeilen der Usage (Kernfunktion) und in der PHP-Arbeit, die #168 AK08
+  der Länge zuordnet. Beides ist fachlich nötig, kein N+1.
+- **Grenzen:**
+  - Eine Trennung echter HTTP-Requests (Webserver-Zeit für GET und POST, Render-Zeit des Themes) liegt nicht vor; die
+    Phasen sind PHP-seitig gemessen.
+  - Der historische Wert ist auf dem alten Stand nicht kausal vollständig nachgerechnet.
+  - Testseitige Reads in R7 sind enthalten und als Obergrenze zu lesen.
+- **Keine neue Zelle:** Eine entscheidungsrelevante Lücke bleibt nicht. Deshalb gibt es keine neue Phasen- oder
+  Längenzelle, und R6 entfällt (§4).

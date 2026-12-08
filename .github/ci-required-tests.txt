@@ -80,3 +80,13 @@ timeline_test::test_a_second_request_of_the_same_process_holds_only_its_own_time
 timeline_test::test_a_request_of_its_own_process_is_measured_from_its_start  # §4b: HTTP semantics kept
 attempt_trace_golden_test::test_the_estimator_calls_of_every_strategy  # #161 AK11/DoD7: all strategies
 global_scale_invariant_test::test_the_stored_forms_against_their_golden  # #174 DoD1/AK7 LTI forms, no_stored_result, old JSON
+data_revision_test                   # #179 AK1 option C (07.12.2026): the cached data an attempt computes with, by revision
+data_revision_test::test_a_second_change_in_the_same_second_is_read_with_asyncpurge  # #179 AK1 file store with asyncpurge, same second
+data_revision_test::test_an_entry_loaded_before_the_commit_is_not_read_after_it  # #179 AK1 load before the commit, real processes
+data_revision_test::test_a_change_rolled_back_leaves_the_committed_state  # #179 AK1 rollback
+data_revision_test::test_a_change_during_the_load_is_loaded_again  # #179 AK1 loader across a change
+data_revision_test::test_a_change_the_store_does_not_take_is_written_by_the_task  # #179 AK1 token not taken
+data_revision_test::test_the_writers_change_their_revisions  # #179 AK1 writers
+data_revision_test::test_the_entries_keep_their_scope  # #179 AK1 scope
+attempt_trace_golden_test::test_the_trace_of_a_polytomous_attempt  # R2 (07.12.2026): polytomous attempt golden, GRM and PCM families
+long_history_reader_test::test_every_reader_of_a_long_history_reads_what_was_written  # R3 (07.12.2026): readers of a long history, 250 answers in CI

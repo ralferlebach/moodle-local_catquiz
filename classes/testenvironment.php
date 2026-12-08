@@ -29,6 +29,7 @@ use cache;
 use cache_helper;
 use context_module;
 use context_system;
+use local_catquiz\local\data_revision;
 use moodle_exception;
 use stdClass;
 
@@ -227,7 +228,7 @@ class testenvironment {
             if (empty($templatename) || ($record->name == $templatename)) {
                 $this->update_object($record);
                 $DB->update_record('local_catquiz_tests', $record);
-                cache_helper::purge_by_event('changesinquizsettings');
+                \local_catquiz\local\data_revision::purge_by_event('changesinquizsettings');
 
                 return $this->id;
             }
@@ -790,12 +791,19 @@ class testenvironment {
      * @return array
      */
     public static function get_active_scales(int $id): array {
-        global $DB;
+        // Issue #179 AK1: under the revision of the scales of the tests - never the scales of before a change.
         $cache = cache::make('local_catquiz', 'cattest_active_scales');
-        if ($activescales = $cache->get($id)) {
-            return $activescales;
-        }
+        return data_revision::read($cache, $id, data_revision::TESTSCALES, fn() => self::load_active_scales($id));
+    }
 
+    /**
+     * The active scales of a test, from the database.
+     *
+     * @param int $id The test id
+     * @return int[]
+     */
+    private static function load_active_scales(int $id): array {
+        global $DB;
         $record = $DB->get_record('local_catquiz_tests', ['id' => $id], 'json');
         $json = json_decode($record->json);
         $activescales = [];
@@ -816,13 +824,6 @@ class testenvironment {
             $activescales = array_map('intval', $existing);
             sort($activescales);
         }
-
-        [$insql, $inparams] = $DB->get_in_or_equal(
-            $activescales,
-            SQL_PARAMS_NAMED,
-            'incatscales'
-        );
-        $cache->set($id, $activescales);
         return $activescales;
     }
 
@@ -833,34 +834,64 @@ class testenvironment {
      * @return int
      */
     public static function get_num_items_for_test(int $id): int {
+        // Issue #179 AK1: under the revision of the scales of the tests, keyed by the test. The context is found in the
+        // database within the load, not through the cache of the scales: a scale moved to another context in the same
+        // second as a load would otherwise count the items of its old context under the revision of now.
+        $cache = cache::make('local_catquiz', 'catscales_num_items');
+        return data_revision::read($cache, 't' . $id, data_revision::TESTSCALES, fn() => self::load_num_items_for_test($id));
+    }
+
+    /**
+     * The number of items of a test, from the database.
+     *
+     * @param int $id The test id
+     * @return int
+     */
+    private static function load_num_items_for_test(int $id): int {
         global $DB;
-        $activescales = self::get_active_scales($id);
+        $activescales = self::load_active_scales($id);
         if (!$activescales) {
             return 0;
         }
         // Issue #157 (audit of the call sites, 01.12.2026): the items of the context the test takes its items from - the
         // context of its scale, as at the start of an attempt. Items of the same scales in other contexts counted too.
         $catscaleid = (int) $DB->get_field('local_catquiz_tests', 'catscaleid', ['id' => $id]);
-        $contextid = (int) catscale::get_context_id($catscaleid ?: reset($activescales));
-        // The cache key consists of the context and the active scales, so that we can re-use the same cache if multiple
-        // tests have the same context and set of active scales. Scales have to be separated so that active scales 1 and 2
-        // are not considered the same as active scale 12.
-        // Update: Since the cash key might get too long, we use the hashed value as key.
-        $hashedkey = hash('crc32', $contextid . ':' . implode('_', $activescales));
-        $cache = cache::make('local_catquiz', 'catscales_num_items');
-        if ($numquestions = $cache->get($hashedkey)) {
-            return $numquestions;
-        }
-
+        $contextid = self::context_of_scale_in_db($catscaleid ?: reset($activescales));
         [$insql, $inparams] = $DB->get_in_or_equal(
             $activescales,
             SQL_PARAMS_NAMED,
             'incatscales'
         );
         $inparams['contextid'] = $contextid;
-        $numquestions = $DB->count_records_select('local_catquiz_items', "catscaleid $insql AND contextid = :contextid", $inparams);
-        $cache->set($hashedkey, $numquestions);
-        return $numquestions;
+        return $DB->count_records_select('local_catquiz_items', "catscaleid $insql AND contextid = :contextid", $inparams);
+    }
+
+    /**
+     * The CAT context of a scale as catscale::get_context_id() finds it - its own, the one of the next ancestor that has
+     * one, the default context for a root without one - but read from the database.
+     *
+     * @param int $catscaleid
+     * @return int 0 when the scale does not exist
+     */
+    private static function context_of_scale_in_db(int $catscaleid): int {
+        global $DB;
+        $seen = [];
+        $id = $catscaleid;
+        while ($id > 0 && !isset($seen[$id])) {
+            $seen[$id] = true;
+            $scale = $DB->get_record('local_catquiz_catscales', ['id' => $id], 'id, parentid, contextid');
+            if (!$scale) {
+                return 0;
+            }
+            if (!empty($scale->contextid)) {
+                return (int) $scale->contextid;
+            }
+            if ((int) $scale->parentid === 0) {
+                return (int) catquiz::get_default_context_id();
+            }
+            $id = (int) $scale->parentid;
+        }
+        return 0;
     }
 
     /**

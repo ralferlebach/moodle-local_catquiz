@@ -82,6 +82,23 @@ final class attempt_trace_golden_test extends advanced_testcase {
     /** @var string The golden of the calls of the estimator of the other strategies (one line per strategy). */
     private const ESTIMATOR_GOLDEN = __DIR__ . '/../../fixtures/estimator_calls_golden.json';
 
+    /** @var string The golden of the attempt with polytomous items (Nacharbeitsauftrag 07.12.2026, R2). */
+    private const POLYTOMOUS_GOLDEN = __DIR__ . '/../../fixtures/attempt_trace_polytomous_golden.json';
+
+    /**
+     * @var array The polytomous attempts of R2: per family its two models, in turn over the items of the pool, and the
+     *     parameters of the three categories (0, 0.5, 1) around the difficulty of the fixture. One family per attempt:
+     *     the selection takes the item of the most information, and the families give different information at the same
+     *     place - within a family, with slope 1, the two models give the same.
+     */
+    private const POLYTOMOUS = [
+        'GRM' => [['grm', 'grmgeneralized'], 'difficulties', 0.6],
+        'PCM' => [['pcm', 'pcmgeneralized'], 'intercepts', 1.5],
+    ];
+
+    /** @var float[] The fractions answered in turn in the polytomous attempt (R2): right, partly, wrong, partly. */
+    private const POLYTOMOUS_FRACTIONS = [1.0, 0.5, 0.0, 0.5];
+
     /** @var int The step whose question the host administers a second time, right after its answer. */
     private const REPEATED = 3;
 
@@ -96,6 +113,12 @@ final class attempt_trace_golden_test extends advanced_testcase {
 
     /** @var int The root scale of the pool. */
     private int $rootid;
+
+    /** @var float[]|null The fractions answered in turn (polytomous attempt); null: right or wrong as before. */
+    private ?array $fractions = null;
+
+    /** @var float|null The lower limit of the standard error of the polytomous attempts; null: the one of the golden. */
+    private ?float $semin = null;
 
     /**
      * Imports the simulation pool and creates the activity, with grade and completion.
@@ -330,6 +353,123 @@ final class attempt_trace_golden_test extends advanced_testcase {
     }
 
     /**
+     * The polytomous families of R2.
+     *
+     * @return array
+     */
+    public static function polytomous(): array {
+        return ['GRM' => ['GRM'], 'PCM' => ['PCM']];
+    }
+
+    /**
+     * R2 (Nacharbeitsauftrag 07.12.2026; #161 DoD7, #177 AK4/DoD3/DoD10, mod_adaptivequiz #29 DoD02): the same attempt
+     * with polytomous items - per family its two models in turn over the items of the pool, three categories each
+     * (0, 0.5, 1) - and answers of all three categories: a choice of each question gives half the marks. The full trace
+     * as for FASTEST - calls, estimator calls with their category parameters, input and fractions, questions, pilot,
+     * abilities, the repeated slot, the stored events with standard error and number of answers, stop, result, grade,
+     * completion - against its golden tests/fixtures/attempt_trace_polytomous_golden.json. Recorded once against the
+     * revision before (doc/attempt-trace-golden.md, R2); the same trace.
+     *
+     * @dataProvider polytomous
+     * @param string $family
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('polytomous')]
+    public function test_the_trace_of_a_polytomous_attempt(string $family): void {
+        [$familymodels] = self::POLYTOMOUS[$family];
+        $this->polytomize($family);
+        $this->fractions = self::POLYTOMOUS_FRACTIONS;
+        $this->semin = 0.4;
+        $trace = $this->trace(false, false);
+        $this->fractions = null;
+        $this->semin = null;
+        $out = getenv('CATQUIZ_ATTEMPT_TRACE_OUT');
+        if ($out) {
+            file_put_contents($out . '.polytomous.' . $family . '.json', json_encode($trace, JSON_PRETTY_PRINT));
+            $this->assertNotEmpty($trace['steps']);
+            return;
+        }
+        $file = self::POLYTOMOUS_GOLDEN;
+        $golden = is_readable($file) ? json_decode((string) file_get_contents($file), true) : [];
+        if (getenv('CATQUIZ_WRITE_GOLDEN')) {
+            $golden[$family] = $trace;
+            ksort($golden);
+            // One line per family: the trace is long (all estimator calls with their category parameters).
+            $lines = [];
+            foreach ($golden as $key => $value) {
+                $lines[] = json_encode((string) $key) . ': ' . json_encode($value);
+            }
+            file_put_contents(self::POLYTOMOUS_GOLDEN, "{\n" . implode(",\n", $lines) . "\n}\n");
+        }
+        $this->assertArrayHasKey($family, $golden, 'The golden holds this family.');
+        $this->assert_later_answer_is_logged_once($trace);
+        $this->assert_same_trace($golden[$family], $trace, $family);
+
+        // What the trace has to show at all: answers of every category in the input, every polytomous model and its
+        // category parameters in the calls of the estimator, standard errors in the events, a valid result.
+        $fractions = [];
+        $models = [];
+        foreach ($trace['steps'] as $step) {
+            foreach ($step['input'] as [, $fraction]) {
+                $fractions[(string) $fraction] = true;
+            }
+            foreach ($step['estimation'] ?? [] as $call) {
+                foreach ($call['responses'] as [, , $model, $params]) {
+                    if ($model === null) {
+                        // An answer to an item of another scale: no parameters in the list of this one.
+                        continue;
+                    }
+                    $models[$model] = true;
+                    $this->assertArrayHasKey(self::POLYTOMOUS[$family][1], $params, "The category parameters of a $model item.");
+                }
+            }
+        }
+        ksort($fractions);
+        $this->assertSame(['0', '0.5', '1'], array_map('strval', array_keys($fractions)), 'Answers of all three categories.');
+        ksort($models);
+        $this->assertSame($familymodels, array_keys($models), 'Both models of the family.');
+        $partial = array_filter($trace['end']['events'], fn($event) => $event['type'] === 'answer' && $event['fraction'] === 0.5);
+        $this->assertNotEmpty($partial, 'Partly right answers are stored as such.');
+        foreach ($partial as $event) {
+            $this->assertNotEmpty($event['estimates'], 'With the estimates after it.');
+        }
+        $this->assertSame(1, $trace['end']['result']['resultvalid'], 'A valid result.');
+        $this->assertEqualsWithDelta($trace['end']['result']['resultpercent'], $trace['end']['grade'], 1e-5, 'Its grade.');
+        $this->assertSame(COMPLETION_COMPLETE, $trace['end']['completion'], 'The activity is complete.');
+    }
+
+    /**
+     * R2: the items of the pool polytomous - the two models of the family in turn, by the number in the name of the
+     * question; three categories around the difficulty of the fixture, slope 1 (GRM thresholds +-0.6, PCM intercepts
+     * +-1.5); the first wrong choice of every question gives half the marks.
+     *
+     * @param string $family
+     */
+    private function polytomize(string $family): void {
+        global $DB;
+        $params = $DB->get_records_sql(
+            'SELECT p.id, p.difficulty, p.discrimination, q.name FROM {local_catquiz_itemparams} p
+               JOIN {question} q ON q.id = p.componentid'
+        );
+        foreach ($params as $param) {
+            [$models, $key, $spread] = self::POLYTOMOUS[$family];
+            preg_match('~(\d+)$~', (string) $param->name, $match);
+            $model = $models[(int) ($match[1] ?? 0) % count($models)];
+            $d = round((float) $param->difficulty, 3);
+            $categories = ['0.000' => 0.0, '0.500' => $d - $spread, '1.000' => $d + $spread];
+            $DB->update_record('local_catquiz_itemparams', (object) [
+                'id' => $param->id, 'model' => $model, 'difficulty' => $d,
+                // One slope for all: both models of the family give the same information.
+                'discrimination' => 1.0, 'guessing' => 0,
+                'json' => json_encode([$key => $categories]),
+            ]);
+        }
+        $DB->execute("UPDATE {question_answers} SET fraction = 0.5 WHERE " . $DB->sql_like('answer', ':answer'), [
+            'answer' => '%falsche Antwort 1%',
+        ]);
+        \cache_helper::purge_all();
+    }
+
+    /**
      * Compares a trace with the expected one: floating point values to 1e-9, everything else exactly.
      *
      * @param mixed $expected
@@ -384,7 +524,7 @@ final class attempt_trace_golden_test extends advanced_testcase {
         $data->maxquestionsgroup->catquiz_maxquestions = 30;
         $data->maxquestionsscalegroup->catquiz_maxquestionspersubscale = 0;
         $data->maxquestionsscalegroup->catquiz_minquestionspersubscale = 0;
-        $data->catquiz_standarderrorgroup->catquiz_standarderror_min = 0.3;
+        $data->catquiz_standarderrorgroup->catquiz_standarderror_min = $this->semin ?? 0.3;
         $data->catquiz_standarderrorgroup->catquiz_standarderror_max = 1.0;
         $data->catquiz_pp_min_inc = 0.05;
         $data->catquiz_includepilotquestions = $pilot;
@@ -495,6 +635,11 @@ final class attempt_trace_golden_test extends advanced_testcase {
                 $again = $this->answer($quba, $questionids[self::REPEATED], !$steps[self::REPEATED]['fraction']);
                 $step['repeated'] = ['question' => $name($quba->get_question($again)->id), 'slot' => $again,
                     'fraction' => (float) $quba->get_question_fraction($again)];
+            } else if ($this->fractions !== null) {
+                $target = $this->fractions[$i % count($this->fractions)];
+                $slot = $this->answer_with_fraction($quba, (int) $result[0], $target);
+                $questionids[$i] = (int) $result[0];
+                $step['fraction'] = (float) $quba->get_question_fraction($slot);
             } else {
                 $slot = $this->answer($quba, (int) $result[0], $right);
                 $questionids[$i] = (int) $result[0];
@@ -576,6 +721,33 @@ final class attempt_trace_golden_test extends advanced_testcase {
         $quba->start_question($slot);
         $answer = $quba->get_correct_response($slot)['answer'];
         $quba->process_action($slot, ['answer' => $right ? $answer : ($answer >= 1 ? $answer - 1 : $answer + 1)]);
+        $quba->finish_question($slot, time());
+        (new question_answer_evaluation($quba))->perform($slot);
+        question_engine::save_questions_usage_by_activity($quba);
+        return $slot;
+    }
+
+    /**
+     * Administers a question and answers it with the choice that gives this fraction (R2), as the host does.
+     *
+     * @param question_usage_by_activity $quba
+     * @param int $questionid
+     * @param float $fraction
+     * @return int the slot
+     */
+    private function answer_with_fraction(question_usage_by_activity $quba, int $questionid, float $fraction): int {
+        $slot = $quba->add_question(question_bank::load_question($questionid));
+        $quba->start_question($slot);
+        $qa = $quba->get_question_attempt($slot);
+        $question = $qa->get_question();
+        $choice = null;
+        foreach (array_values($question->get_order($qa)) as $index => $answerid) {
+            if ($choice === null && abs((float) $question->answers[$answerid]->fraction - $fraction) < 1e-9) {
+                $choice = $index;
+            }
+        }
+        $this->assertNotNull($choice, "A choice with the fraction $fraction.");
+        $quba->process_action($slot, ['answer' => $choice]);
         $quba->finish_question($slot, time());
         (new question_answer_evaluation($quba))->perform($slot);
         question_engine::save_questions_usage_by_activity($quba);

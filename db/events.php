@@ -55,5 +55,11 @@
         'eventname' => '\local_catquiz\event\testitem_imported',
         'callback' => 'local_catquiz_observer::testitem_imported',
     ],
+    // Issue #179 AK1: after the commit of a transaction (not internal), the revisions of the cached data once more.
+    [
+        'eventname' => '\local_catquiz\event\data_revisions_committed',
+        'callback' => '\local_catquiz\local\data_revision::committed',
+        'internal' => false,
+    ],
 
  ];

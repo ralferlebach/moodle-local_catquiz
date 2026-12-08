@@ -630,9 +630,10 @@ jobs:
         run: |
           set -o pipefail
           cd moodle
-          # The Redis cell runs the tests of #180 DoD1 only; runtime_pool_test steps through the file store on purpose.
+          # The Redis cell runs the tests of #180 DoD1 and of the revisions of #179 AK1 only; runtime_pool_test steps
+          # through the file store on purpose.
           only=()
-          [ "${{ matrix.cache }}" = redis ] && only=(--filter 'pool_single_flight_test|pool_revision_test')
+          [ "${{ matrix.cache }}" = redis ] && only=(--filter 'pool_single_flight_test|pool_revision_test|data_revision_test')
           vendor/bin/phpunit --testsuite local_catquiz_testsuite "${only[@]}" --testdox --fail-on-warning \
             --log-junit "$GITHUB_WORKSPACE/ci-logs/junit.xml" 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/phpunit.log"
 

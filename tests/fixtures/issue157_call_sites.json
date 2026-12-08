@@ -231,7 +231,7 @@
   "class": "by-id",
   "ref": "Status of one assignment (question, scale) from the manager table."
  },
- "classes/testenvironment.php::testenvironment::get_num_items_for_test": {
+ "classes/testenvironment.php::testenvironment::load_num_items_for_test": {
   "class": "fixed",
   "ref": "tests/testenvironment_num_items_test.php::test_the_items_of_the_context_of_the_test"
  },

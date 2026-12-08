@@ -115,15 +115,44 @@ Reload/Resume und wiederholte Slots (DoD7).
 | θ/SE/N je Schritt | `end.events[].estimates`; SE-Verlauf CLASSIC/FASTEST/RELSUBS: `standard_error_trace_test` (`se_trace_golden.json`) |
 | Startwert, Prior, Population | `steps[].estimation` (`start`, `prior`); `population_effect_test` (`population_effect_goldens.json`) |
 | Grenzen, Sättigung, Randantworten | `steps[].estimation` (`bounds`, Zweck `alternative` bei Extremmuster); `derivative_saturation_test` (θ bis ±800) |
-| installierte Modelle, polytome Antworten | Modelltests je Catmodel (`catmodel/*/tests`), `polytomous_category_test`; `missing_model_attempt_test` |
+| installierte Modelle, polytome Antworten | Versuchs-Golden `test_the_trace_of_a_polytomous_attempt` (R2, `attempt_trace_polytomous_golden.json`); Modelltests je Catmodel (`catmodel/*/tests`), `polytomous_category_test`; `missing_model_attempt_test` |
 | Wurzelskala | `global_scale_invariant_test` (`root_result_golden.json`) |
 | Exposure | `time_penalty_policy_test`, Policy-Goldens |
 | Reload/Resume, wiederholter Slot | Golden (Request nach dem wiederholten Slot ist ein Reload; Eviction = Resume ohne Cache); `progress_events_test` |
 | Pilot, Stopp, Note, Abschluss | Golden (`pilot`, `end.status`, `end.result`, `end.grade`, `end.completion`) |
 
-**Nicht im Trace:** Ein Aufruftrace mit polytomen Items im Versuchsablauf fehlt; das Simulations-Fixture enthält nur
-Raschbirnbaum-Items. Polytome Antworten sind auf Modellebene belegt, nicht als Versuchs-Golden. Das ist die verbleibende
-Lücke dieser Zeile, zugeordnet zu B4 R2.
+### Polytomer Versuch (R2, 08.12.2026)
+
+`test_the_trace_of_a_polytomous_attempt` spielt denselben Versuch mit polytomen Items, als zwei Fälle:
+
+- **Modelle:** Je Fall eine Familie. Ihre beiden Modelle wechseln über die Items des Pools, nach der Nummer im
+  Fragenamen: GRM mit `grm` und `grmgeneralized`, PCM mit `pcm` und `pcmgeneralized`.
+- **Kategorien:** Es gibt drei Kategorien (0, 0,5, 1) um die Schwierigkeit des Fixtures. Die Schwellen der GRM liegen
+  bei ±0,6, die Intercepts der PCM bei ±1,5; die Steigung ist 1.
+- **Antworten:** Die erste falsche Wahl jeder Frage gibt die halbe Punktzahl. Geantwortet wird im Wechsel richtig,
+  halb, falsch, halb. Der wiederholte Slot ist enthalten.
+- **SE:** Die SE-Untergrenze ist 0,4, damit der Versuch mit gültigem Ergebnis und Note endet. Bei 0,3 erreicht er das
+  Maximum von 30 Fragen. Das Ergebnis ist dann nach der vorhandenen Regel ungültig (`max_questions_exceeded`).
+
+Gegen `attempt_trace_polytomous_golden.json`, eine Zeile je Familie, prüft der Test denselben vollständigen Trace wie
+bei FASTEST:
+
+- die Aufrufe und die Schätzer-Aufrufe mit den Kategorie-Parametern;
+- die Eingabe mit Fraktionen 0, 0,5 und 1;
+- Fragefolge, Pilot und θ;
+- die gespeicherten Ereignisse mit SE und N, darunter das `later`-Ereignis;
+- Stopp, Ergebnis, Note und Abschluss.
+
+**Warum zwei Fälle.** Die Auswahl nimmt das Item mit der größten Information. Bei gleicher Lage geben GRM und PCM
+unterschiedliche Information. In einem gemischten Pool kamen deshalb nur PCM-Items zum Zug. Innerhalb einer Familie
+geben beide Modelle bei Steigung 1 dieselbe Information.
+
+**Vergleichsaufzeichnung** (einmalig, lokal): Referenzpfad `0931c96` gegen diese Lieferung, Moodle 5.1 PG, gleiche
+Fixture. Beide Traces sind byte-identisch (SHA-256 im Nachweis-ZIP, `r2/`). Linie 1.2 besteht auf 4.5 PG gegen
+denselben Golden.
+
+**Nicht abgedeckt:** polytome Items im Pilotbetrieb und polytome Items zusammen mit dem Strategiewechsel. Die
+Strategien sind dichotom belegt (`estimator_calls_golden.json`).
 
 ## Alt/Neu-Vergleich
 

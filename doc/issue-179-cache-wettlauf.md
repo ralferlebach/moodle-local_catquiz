@@ -316,6 +316,79 @@ Sekunde mehrere Änderungen, und gleichzeitig liest ein Versuch.
   von #180. Zusammen mit A ergibt sie 4.5 mit Datei-Store ohne veraltete relevante Werte und ohne Warnung.
 - Redis und 5.x sind von beidem nicht betroffen und bleiben optional.
 
+### 6.1b Option C umgesetzt – Revisionen der wissenschaftlich relevanten Caches (Betreiberentscheidung 07.12.2026, 21:20)
+
+**Korrektur zu §6.1a.** Dort stand, 5.x sei nicht betroffen. Für den Datei-Store **mit** `asyncpurge` stimmt das nicht:
+`cachestore_file::purge()` ist in 5.1 derselbe Code wie in 4.5 (Verzeichnis nach der Sekunde). Der RED-Lauf unten ist auf
+5.1 genauso rot wie auf 4.5. Nicht betroffen sind Redis und der Datei-Store ohne `asyncpurge`. Außerdem gibt es
+unabhängig vom Store einen zweiten Weg zu veralteten Einträgen: Ein Leser lädt vor dem Commit einer Änderung und
+schreibt seinen Eintrag nach deren Purge. Auch das ist unten rot belegt.
+
+**Writer-Zuordnung (vor der Umsetzung, beide Linien):**
+
+| Definition | Daten | Writer (Pfad) | Revision |
+|---|---|---|---|
+| `catquiz_item_params` | `local_catquiz_itemparams`, `local_catquiz_items` | Parameter speichern/Status (`model_item_param::save`, `model_item_param_list::save_to_db`, `update_in_scale`-Pfad, Override-Formular), Kalibrierung (`catmodel_info`, in Transaktion), Items zu Skala hinzu/entfernt (`catscale::add_or_update_testitem_to_scale`, `remove_testitem_from_scale`), Fragebank-Ereignisse (`observer::question_deleted`, `question_bank_changed`), Import (`observer::testitem_imported`), Kontextkopie (`catquiz::create_items_in_new_context`, in Transaktion), Skala anlegen/ändern/löschen (`dataapi::invalidate_catscale_caches`), Privacy-Löschung | `dip` |
+| `cattest_active_scales`, `catscales_num_items` | `local_catquiz_tests.json`, Skalen, Items je Kontext | Testeinstellungen (`testenvironment::save_or_update`), Skalen und Items wie oben | `dts` |
+| `catcontexts` | `local_catquiz_catcontext` | `catcontext::save_or_update`, Kontextformular, Kontexttabelle (Löschen) | `dcc` |
+
+- **Alle Writer im Plugin enden** in `pool_revision::purge_others(<Ereignis>)` oder in `data_revision::purge_by_event(<Ereignis>)`.
+  Beide setzen die Revisionen des Ereignisses: `changesinitemparams` → `dip`; `changesintestitems` und
+  `changesincatscales` → `dip`, `dts`; `changesinquizsettings` → `dts`; `changesincatcontexts` → `dcc`.
+- **Upgrade:** Einträge im alten Format (ohne Revision) gelten als Fehltreffer; Moodle leert die Caches beim Upgrade
+  ohnehin. Neue Upgrade-Schritte, die diese Daten ändern, rufen `data_revision::changed()` auf.
+- **Nicht im Plugin:** Ein Fremd-Plugin, das nur das Ereignis auslöst, leert die Definitionen wie bisher. Gegen das
+  Same-Second-Fenster ist es nicht abgesichert. Die drei Ereignisse der Items, Parameter und Skalen leeren zusätzlich
+  den Cache der Revisionen (wie für die Pools, #146).
+- **Hierarchie:** Nicht revisioniert. Einziger Datenpfad der vier Definitionen über den Skalen-Cache war der Kontext in
+  `get_num_items_for_test()`. Er wird jetzt beim Laden aus der Datenbank bestimmt.
+- **Tabellen- und Sitzungs-Caches:** Nicht revisioniert. Das betrifft `catcontext_table`, das `define_cache` auf
+  `catcontexts` nutzt, sowie `adaptivequizattempt`. Pools: siehe §5; sie sind unverändert.
+
+**Vertrag (`classes/local/data_revision.php`):**
+
+- **Token:** Jede der drei Revisionen ist ein zufälliges Token im Cache der Revisionen (`runtimepoolrevision`, ohne
+  statische Beschleunigung). Der Eintrag trägt das Token, unter dem er geladen wurde.
+- **Leser:** Er nimmt einen Eintrag nur unter dem Token von jetzt. Der Lader liest das Token vor dem Laden und
+  vergleicht es danach. Ist es gleich, speichert er den Eintrag. Hat es sich geändert, lädt er erneut, höchstens
+  3-mal; danach gibt er die letzte Ladung zurück, aus der Datenbank gelesen und nicht gespeichert. Hält der Store kein
+  Token (nicht angenommen, gerade geleert), gibt er die Ladung ungespeichert zurück.
+- **Fehlendes Token:** Der Leser legt es ohne Sperre an. Jedes geschriebene Token ist neu, und gespeichert wird nur unter
+  einem Token, das vor und nach dem Laden galt. Wer immer schreibt, macht Einträge also höchstens unlesbar, nie einen
+  alten wieder lesbar.
+- **Writer:** Er setzt nach der Änderung neue Token. In einer Transaktion setzt er sie sofort und noch einmal nach dem
+  Commit. Dafür sorgt das Ereignis `data_revisions_committed` mit einem nicht-internen Observer. Moodle stellt es nach
+  dem Commit zu und verwirft es beim Rollback. Es wird pro Änderung in einer Transaktion geloggt.
+- **Store nimmt das Token nicht:** Die Revision wird von der Aufgabe `pool_revision_rebump` (#180) nachgeschrieben, bis
+  sie hält. Gezählt wird das in `data_revision::$stats['deferred']`; es gibt eine Debug-Meldung.
+- **Unverändert:** Die Purges bleiben, als Aufräumen; die Wahrheit hängt nicht an ihnen. Keine Sperre, keine Abfrage je
+  Item, kein Core-Patch, keine Warnungsunterdrückung, keine TTL.
+
+**Nachweis C179** (Einmalnachweis, Entwicklung; `tests/local/data_revision_test.php`, dauerhaft in der CI):
+
+| Fall | alter Code | neuer Code |
+|---|---|---|
+| Datei-Store mit `asyncpurge`, Änderung → Lesen → zweite Änderung in derselben Sekunde (beide Purges im selben Verzeichnis, vom Test geprüft); je Definition | 4/4 rot (4.5 PG, 4.5 MariaDB, 5.1 PG) | 4/4 grün |
+| Laden vor dem Commit in einem zweiten Prozess (Barrieren) | rot | grün; ohne das Nachschreiben nach dem Commit rot (Zahn) |
+| Rollback | grün (kein RED behauptet) | grün |
+| Laden über einen Revisionswechsel; nie stabile Ladung; Store nimmt Token nicht; fehlendes Token; Scope; Writer | – | grün |
+| Redis-Zelle (Anwendungs-Caches in Redis, echte Prozesse) | – | grün |
+
+Store-Identität und `asyncpurge` prüft der Test am Store der Definition: Klasse `cachestore_file`, `asyncpurge` gesetzt
+und das Verzeichnis. Eine ROT-Behauptung über den Kern gibt es nicht. Rot ist das Plugin, das dem Purge vertraute.
+
+**Ohne `asyncpurge`** bleibt das Restrisiko des Kerns: Ein Purge, der Dateien unter einem gleichzeitigen Leser löscht,
+kann in `cachestore_file::get()` eine PHP-Warnung auslösen. Falsche Werte entstehen nicht; es ist ein Fehltreffer.
+Dieses Risiko wird nicht stillschweigend akzeptiert, es ist hier dokumentiert. Die unterstützte Konfiguration für 4.5
+mit Datei-Store ist deshalb **`asyncpurge` mit Option C**: kein Fenster und keine Warnung. Redis bleibt optional.
+
+**Kosten:** je revisioniertem Lesezugriff ein Cache-Get des Tokens. Im Golden-Versuch sind das Median 71 und max 82 je
+Request, alle `catquiz_item_params`; die Zahl wächst nicht mit der Länge des Versuchs. Lokal kostet ein Get über MUC
+auf dem Datei-Store 3,2 µs, also etwa 0,2–0,3 ms je Request (unter 1 % von 48 ms). Redis-Get roh: 38 µs, also etwa
+3 ms je Request (6 %). `get_num_items_for_test()` braucht bei einem Treffer keine Datenbankabfrage mehr. Die
+fachliche Gleichheit ist gezeigt: Golden-Versuch, Schätzer-Aufrufe aller Strategien, Auswahl- und Kontext-Tests sind
+unverändert grün.
+
 ### 6.2 AK2 von #180 berührt #179: Fehler des Stores beim Schreiben der Revisionen
 
 Seit 03.12. gilt ein Store, der beim Schreiben der Revisions-Token mit einer Ausnahme scheitert, als „nicht genommen“

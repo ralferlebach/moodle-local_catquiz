@@ -44,7 +44,8 @@ class local_catquiz_observer {
     public static function purge_event_cache(base $event) {
 
         $classname = get_class($event);
-        if (str_contains($classname, 'local_catquiz')) {
+        // Issue #179: the revisions of cached data after a commit are no entry of the event log a user reads.
+        if (str_contains($classname, 'local_catquiz') && !$event instanceof \local_catquiz\event\data_revisions_committed) {
             cache_helper::purge_by_event('changesineventlog');
         };
     }
@@ -131,7 +132,7 @@ class local_catquiz_observer {
      */
     public static function testitem_imported(testitem_imported $event) {
 
-        cache_helper::purge_by_event('changesintestitems');
+        \local_catquiz\local\data_revision::purge_by_event('changesintestitems');
         cache_helper::purge_by_event('changesineventlog');
     }
 }
