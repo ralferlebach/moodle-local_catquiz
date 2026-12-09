@@ -117,6 +117,16 @@ abstract class strategy {
     private array $stagecounts = [];
 
     /**
+     * The first stage of the selection that failed, with the candidates before and after it (issue #64, D64a).
+     *
+     * A stage that fails ends the chain before its count is recorded - remove_uncalculated, for one, filters and
+     * reports the empty pool in the same step. Null while no stage failed.
+     *
+     * @var array|null
+     */
+    private ?array $failedstage = null;
+
+    /**
      * The status with which the selection ends the test, null while it goes on (issue #64).
      *
      * @var string|null
@@ -1025,14 +1035,40 @@ abstract class strategy {
      * @return mixed What the step returns.
      */
     private function traced(string $step, callable $fn) {
+        $before = $this->candidate_count();
         if (!timeline::enabled()) {
-            return $fn();
-        }
-        return timeline::span('strategy:' . $step, function () use ($fn) {
             $res = $fn();
-            timeline::note('candidates', isset($this->context['questions']) ? count($this->context['questions']) : null);
-            return $res;
-        });
+        } else {
+            $res = timeline::span('strategy:' . $step, function () use ($fn) {
+                $res = $fn();
+                timeline::note('candidates', $this->candidate_count());
+                return $res;
+            });
+        }
+        // Issue #64 (D64a): a stage that fails is noted with its counts - with and without the trace, with and without
+        // store_debug_info. Only the first one: the stages after it do not run.
+        if ($res instanceof result && !$res->isOk() && $this->failedstage === null) {
+            $after = $this->candidate_count();
+            $this->failedstage = [
+                'stage' => $step,
+                'status' => (string) $res->get_status(),
+                'before' => $before,
+                'after' => $after,
+            ];
+            $this->stagecounts[$step] = $after;
+        }
+        return $res;
+    }
+
+    /**
+     * The candidates in the selection context now, or null before the pool is loaded.
+     *
+     * @return int|null
+     */
+    private function candidate_count(): ?int {
+        return isset($this->context['questions']) && is_array($this->context['questions'])
+            ? count($this->context['questions'])
+            : null;
     }
 
     /**
@@ -1089,9 +1125,23 @@ abstract class strategy {
             fn($v) => is_numeric($v) && is_finite((float) $v) ? round((float) $v, 4) : null,
             is_array($values) ? $values : []
         );
+        $excluded = $progress && method_exists($progress, 'get_excluded_questions')
+            ? count((array) $progress->get_excluded_questions())
+            : null;
         return [
             'status' => $this->endstatus ?? status::OK,
             'time' => time(),
+            // Issue #64 (D64a): the stage that failed, with the candidates before and after it.
+            'failedstage' => $this->failedstage,
+            // The pool as the loader built it, and what the exclusions of the progress took from it.
+            'pool' => [
+                'loaded' => isset($this->context['original_questions']) && is_array($this->context['original_questions'])
+                    ? count($this->context['original_questions'])
+                    : null,
+                'excluded' => $excluded,
+            ],
+            // Issue #64 (D64b): the candidates a filter dropped for a fault of their parameters, as the filter saw them.
+            'discarded' => $this->context['discarded'] ?? [],
             'counts' => $this->stagecounts,
             'timings' => $this->stagetimings,
             'minimumquestions' => (int) ($this->context['minimumquestions'] ?? 0),

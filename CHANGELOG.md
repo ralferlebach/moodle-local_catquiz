@@ -1,5 +1,19 @@
 # Changelog – local_catquiz
 
+## 1.2.2 (2026120900, 09.12.2026; #64, Diagnose-AKs)
+
+- **#64 D64a:** Die erste fehlschlagende Stage der Auswahl wird mit den Kandidaten davor und danach notiert, auch auf
+  dem Fehlerpfad. Das gilt mit und ohne Trace und `store_debug_info` (`strategy::traced()`). Die bestehende
+  `selectiondiagnosis` enthält dafür `failedstage`, dazu `pool` (geladen, ausgeschlossen) aus den vorhandenen Pfaden.
+  Bisher fehlte die Stage, wenn ein Filter wie `remove_uncalculated` den letzten Kandidaten selbst entfernte und den
+  Fehler meldete.
+- **#64 D64b:** `remove_uncalculated` hält die tatsächlich verworfenen Kandidaten fest: Anzahl und höchstens 10
+  benannte, je mit ID, Skala und fehlender Eigenschaft (`model`). Die Regel bleibt dieselbe; es gibt keine Abfrage und
+  keine Numerik. Die Diagnose enthält dafür `discarded`.
+- **Tests:** `issue64_diagnosis_test`, drei Fälle, RED auf dem gepushten Stand, Zahn je Sicherung.
+- **Übertragungsrest erneut entfernt:** `classes/event/data_revisions_committed.php`. Die Löschung kam beim Entpacken
+  des vorigen ZIPs nicht an; bitte `git rm` verwenden.
+
 ## 1.2.2 (2026120802, 08.12.2026 abends; Abschlussauftrag nach Re-Audit, Rest-DoDs)
 
 - **Übertragungsrest entfernt:** `classes/event/data_revisions_committed.php` ist seit der Lieferung 2026120802 bzw.
