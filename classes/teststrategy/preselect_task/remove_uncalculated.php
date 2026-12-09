@@ -35,6 +35,9 @@ use local_catquiz\teststrategy\preselect_task;
  * @license http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class remove_uncalculated extends preselect_task {
+    /** @var int At most this many dropped items are named in the diagnosis (issue #64); the others are counted. */
+    public const MAXNAMED = 10;
+
     /**
      * Run preselect task.
      *
@@ -44,10 +47,21 @@ final class remove_uncalculated extends preselect_task {
      *
      */
     public function run(array &$context): result {
-        $context['questions'] = array_filter(
-            $context['questions'],
-            fn($item) => !is_null($item->model)
-        );
+        $dropped = array_filter($context['questions'], fn($item) => is_null($item->model));
+        if ($dropped) {
+            $context['questions'] = array_diff_key($context['questions'], $dropped);
+            // Issue #64 (D64b): which items went and why - the rule is the one above (no model), nothing new. Ids and
+            // the missing property only, at most MAXNAMED of them; the rest is counted.
+            $named = [];
+            foreach (array_slice($dropped, 0, self::MAXNAMED, true) as $key => $item) {
+                $named[] = [
+                    'id' => (int) ($item->id ?? $key),
+                    'catscaleid' => isset($item->catscaleid) ? (int) $item->catscaleid : null,
+                    'missing' => 'model',
+                ];
+            }
+            $context['discarded']['remove_uncalculated'] = ['count' => count($dropped), 'items' => $named];
+        }
         // After removing questions, check if we still  have some.
         $noremainingquestions = new noremainingquestions();
         return $noremainingquestions->run(
